@@ -1,0 +1,130 @@
+name: Sync Upstream Stable Release
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Specific upstream stable release tag to sync (leave empty for latest)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: "Sync Upstream Stable Release"
+    if: github.repository != 'AntennaPod/AntennaPod'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: fork
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Check sync token configuration
+        env:
+          HAS_SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN != '' }}
+        run: |
+          if [ "$HAS_SYNC_TOKEN" != "true" ]; then
+            echo "::warning::UPSTREAM_SYNC_TOKEN secret is not set. Falling back to GITHUB_TOKEN, which cannot push upstream workflow changes or trigger Checks on created PRs."
+          fi
+
+      - name: Sync master mirror branch
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=master || true
+
+      - name: Resolve target upstream release tag
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=$(gh api repos/AntennaPod/AntennaPod/releases/latest --jq '.tag_name')
+          fi
+          if ! echo "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Skipping non-stable tag: $TAG"
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "should_sync=true" >> "$GITHUB_OUTPUT"
+
+      - name: Merge upstream tag and open PR
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/AntennaPod/AntennaPod.git
+          git fetch upstream "refs/tags/${TAG}:refs/tags/upstream-${TAG}"
+
+          if git merge-base --is-ancestor "refs/tags/upstream-${TAG}" HEAD; then
+            echo "Branch fork already includes upstream release ${TAG}."
+            exit 0
+          fi
+
+          SYNC_BRANCH="sync/upstream-${TAG}"
+          EXISTING_PR=$(gh pr list --state open --base fork --head "$SYNC_BRANCH" --json url --jq '.[0].url // ""')
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Sync PR for ${TAG} is already open: ${EXISTING_PR}"
+            exit 0
+          fi
+
+          git checkout -B "$SYNC_BRANCH"
+          if git merge --no-edit -m "Merge upstream AntennaPod ${TAG}" "refs/tags/upstream-${TAG}"; then
+            git push --force origin "$SYNC_BRANCH"
+            PR_URL=$(gh pr create \
+              --base fork \
+              --head "$SYNC_BRANCH" \
+              --title "Sync upstream AntennaPod ${TAG}" \
+              --body "Automated sync with upstream stable release [AntennaPod ${TAG}](https://github.com/AntennaPod/AntennaPod/releases/tag/${TAG}).")
+            echo "Created PR: $PR_URL"
+            gh pr merge "$PR_URL" --auto --merge || echo "::warning::Could not enable auto-merge for ${PR_URL}. Ensure 'Allow auto-merge' and a branch ruleset requiring 'CI Summary' are configured."
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            git merge --abort
+            ISSUE_TITLE="Merge conflict syncing upstream AntennaPod ${TAG}"
+            EXISTING_ISSUE=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json url --jq '.[0].url // ""')
+            if [ -n "$EXISTING_ISSUE" ]; then
+              echo "::warning::Conflict issue already open: ${EXISTING_ISSUE}"
+              exit 0
+            fi
+            CONFLICT_LIST=$(printf '%s\n' "$CONFLICTS" | sed 's/^/- `/; s/$/`/')
+            BODY=$(cat <<EOF
+          Automatic merge of upstream stable release [AntennaPod ${TAG}](https://github.com/AntennaPod/AntennaPod/releases/tag/${TAG}) into \`fork\` failed due to merge conflicts.
+
+          ### Conflicting files
+          ${CONFLICT_LIST}
+
+          ### How to resolve locally
+          \`\`\`bash
+          git fetch upstream tag ${TAG}
+          git checkout fork
+          git pull origin fork
+          git checkout -b sync/upstream-${TAG}
+          git merge ${TAG}
+          \`\`\`
+          Resolve the conflicts, commit, push \`sync/upstream-${TAG}\`, and open a PR into \`fork\`.
+          EOF
+          )
+            gh issue create --title "$ISSUE_TITLE" --body "$BODY"
+            exit 1
+          fi

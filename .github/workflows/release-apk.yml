@@ -1,0 +1,107 @@
+name: Build and Release Play APK
+
+on:
+  push:
+    branches: [ fork ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: "Build and Publish Play Release APK"
+    if: github.repository != 'AntennaPod/AntennaPod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+
+      - name: Verify signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="$MISSING RELEASE_KEYSTORE_BASE64"
+          [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING="$MISSING RELEASE_STORE_PASSWORD"
+          [ -z "$RELEASE_KEY_ALIAS" ] && MISSING="$MISSING RELEASE_KEY_ALIAS"
+          [ -z "$RELEASE_KEY_PASSWORD" ] && MISSING="$MISSING RELEASE_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Secrets:$MISSING"
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*') }}-${{ hashFiles('**/gradle/wrapper/gradle-wrapper.properties') }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Determine release tag
+        id: version
+        run: |
+          git fetch --tags origin
+          BASE_VERSION=$(grep -E '^[[:space:]]*versionName[[:space:]]+"' app/build.gradle | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$BASE_VERSION" ]; then
+            echo "::error::Could not determine versionName from app/build.gradle"
+            exit 1
+          fi
+          LAST_SEQ=$(git tag -l "v${BASE_VERSION}.*" | awk -F. '{print $NF}' | grep -E '^[0-9]+$' | sort -n | tail -n 1)
+          NEXT_SEQ=$(( ${LAST_SEQ:-0} + 1 ))
+          RELEASE_TAG="v${BASE_VERSION}.${NEXT_SEQ}"
+          echo "base_version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          echo "org.gradle.parallel=true" >> local.properties
+          echo "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > app/keystore
+
+      - name: Build Play Release APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assemblePlayRelease \
+            -PreleaseStorePassword="$RELEASE_STORE_PASSWORD" \
+            -PreleaseKeyAlias="$RELEASE_KEY_ALIAS" \
+            -PreleaseKeyPassword="$RELEASE_KEY_PASSWORD"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f app/keystore
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          BASE_VERSION: ${{ steps.version.outputs.base_version }}
+        run: |
+          APK_SRC="app/build/outputs/apk/play/release/app-play-release.apk"
+          APK_DEST="AntennaPod-${RELEASE_TAG}-play-release.apk"
+          cp "$APK_SRC" "$APK_DEST"
+          gh release create "$RELEASE_TAG" "$APK_DEST" \
+            --target "$GITHUB_SHA" \
+            --title "AntennaPod ${RELEASE_TAG}" \
+            --notes "Signed Play flavor release APK built from upstream AntennaPod ${BASE_VERSION} (\`${GITHUB_SHA}\`)." \
+            --generate-notes
