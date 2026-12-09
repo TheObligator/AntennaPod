@@ -16,7 +16,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 
 public final class SkipSegmentStorage {
@@ -93,7 +92,7 @@ public final class SkipSegmentStorage {
             String summary = obj.optString("summary", "");
             segments.add(new SkipSegment(startMs, endMs, label, summary));
         }
-        segments.sort(Comparator.comparingLong(SkipSegment::getStartMs));
+        Collections.sort(segments, (a, b) -> Long.compare(a.getStartMs(), b.getStartMs()));
         return segments;
     }
 
