@@ -11,6 +11,7 @@ import androidx.preference.Preference;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.screen.AnimatedPreferenceFragment;
+import de.danoeh.antennapod.ui.preferences.screen.SkipServerDialog;
 import de.danoeh.antennapod.ui.screen.feed.preferences.SkipPreferenceDialog;
 import de.danoeh.antennapod.ui.screen.playback.VariableSpeedDialog;
 
@@ -20,6 +21,7 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
     private static final String PREF_PLAYBACK_SPEED_LAUNCHER = "prefPlaybackSpeedLauncher";
     private static final String PREF_PLAYBACK_REWIND_DELTA_LAUNCHER = "prefPlaybackRewindDeltaLauncher";
     private static final String PREF_PLAYBACK_FAST_FORWARD_DELTA_LAUNCHER = "prefPlaybackFastForwardDeltaLauncher";
+    private static final String PREF_AI_SKIP_SERVER_LAUNCHER = "prefAiSkipServerLauncher";
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -56,6 +58,24 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
         }
 
         buildEnqueueLocationPreference();
+        setupAiSkipPreferences();
+    }
+
+    private void setupAiSkipPreferences() {
+        Preference serverPref = findPreference(PREF_AI_SKIP_SERVER_LAUNCHER);
+        if (serverPref == null) {
+            return;
+        }
+        updateAiSkipServerSummary(serverPref);
+        serverPref.setOnPreferenceClickListener(preference -> {
+            new SkipServerDialog(requireContext(), () -> updateAiSkipServerSummary(serverPref)).show();
+            return true;
+        });
+    }
+
+    private void updateAiSkipServerSummary(Preference serverPref) {
+        String url = UserPreferences.getAiSkipServerUrl();
+        serverPref.setSummary(url.isEmpty() ? getString(R.string.pref_ai_skip_server_sum_not_configured) : url);
     }
 
     private void buildEnqueueLocationPreference() {

@@ -1,0 +1,122 @@
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+from config import Settings
+from llm import extract_json_object, parse_timestamp_value, sanitize_skips
+from transcriber import Segment, segments_to_prompt_text, segments_to_vtt
+
+
+class SkipServerCoreTests(unittest.TestCase):
+    def test_segments_to_vtt_formatting(self) -> None:
+        segments = [
+            Segment(start_ms=0, end_ms=5250, text="Welcome to the show"),
+            Segment(start_ms=3661005, end_ms=3665500, text="Thanks for listening"),
+        ]
+        vtt = segments_to_vtt(segments)
+        self.assertTrue(vtt.startswith("WEBVTT\n\n"))
+        self.assertIn("00:00:00.000 --> 00:00:05.250\nWelcome to the show", vtt)
+        self.assertIn("01:01:01.005 --> 01:01:05.500\nThanks for listening", vtt)
+
+    def test_segments_to_prompt_text(self) -> None:
+        segments = [Segment(start_ms=65000, end_ms=72000, text="Use promo code TEST")]
+        self.assertEqual(segments_to_prompt_text(segments), "[01:05-01:12] Use promo code TEST")
+
+    def test_parse_timestamp_value_handles_ms_and_strings(self) -> None:
+        self.assertEqual(parse_timestamp_value(12500), 12500)
+        self.assertEqual(parse_timestamp_value("12500"), 12500)
+        self.assertEqual(parse_timestamp_value("01:02.500"), 62500)
+        self.assertEqual(parse_timestamp_value("1:01:02.05"), 3662050)
+        self.assertIsNone(parse_timestamp_value("invalid"))
+
+    def test_sanitize_skips_filters_short_clamps_and_merges(self) -> None:
+        raw = [
+            {"startMs": 1000, "endMs": 3000, "label": "ad", "summary": "too short"},
+            {"startMs": 10000, "endMs": 30000, "label": "sponsor", "summary": "Acme"},
+            {"startMs": 31000, "endMs": 50000, "label": "sponsor", "summary": "Beta"},
+            {"startMs": 95000, "endMs": 120000, "label": "outro", "summary": "End"},
+        ]
+        cleaned = sanitize_skips(raw, duration_ms=105000)
+        self.assertEqual(len(cleaned), 2)
+        self.assertEqual(cleaned[0].start_ms, 10000)
+        self.assertEqual(cleaned[0].end_ms, 50000)
+        self.assertIn("Acme", cleaned[0].summary)
+        self.assertIn("Beta", cleaned[0].summary)
+        self.assertEqual(cleaned[1].start_ms, 95000)
+        self.assertEqual(cleaned[1].end_ms, 105000)
+
+    def test_extract_json_object_strips_code_fences(self) -> None:
+        parsed = extract_json_object('```json\n{"skips": [{"startMs": 0, "endMs": 10000}]}\n```')
+        self.assertEqual(len(parsed["skips"]), 1)
+
+    def test_fastapi_chunked_job_flow_if_installed(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from app import create_app
+            from llm import SkipSegment
+        except ImportError:
+            self.skipTest("fastapi not installed in system python")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(
+                host="127.0.0.1",
+                port=8787,
+                llm_provider="openai",
+                openai_model="gpt-5-nano",
+                gemini_model="gemini-2.5-flash-lite",
+                whisper_model="test-whisper",
+                use_keychain=False,
+                job_ttl_seconds=3600,
+                max_upload_bytes=1024 * 1024,
+                work_dir=Path(tmpdir),
+                server_token="secret-token",
+                openai_api_key="test-key",
+                gemini_api_key="",
+            )
+
+            def fake_transcribe(audio_path: Path, model_name: str):
+                self.assertEqual(audio_path.read_bytes(), b"hello-world")
+                return [Segment(start_ms=0, end_ms=30000, text="Sponsored by TestCo")]
+
+            def fake_detect(*args, **kwargs):
+                return [SkipSegment(start_ms=0, end_ms=30000, label="sponsor", summary="TestCo")]
+
+            app = create_app(settings=settings, transcribe_fn=fake_transcribe, detect_fn=fake_detect)
+            try:
+                client = TestClient(app)
+                self.assertEqual(client.get("/health").status_code, 401)
+                headers = {"Authorization": "Bearer secret-token"}
+                health = client.get("/health", headers=headers)
+                self.assertEqual(health.status_code, 200)
+                self.assertEqual(health.json()["provider"], "openai")
+
+                created = client.post(
+                    "/jobs",
+                    headers=headers,
+                    json={"feedTitle": "Show", "episodeTitle": "Ep 1", "durationMs": 60000},
+                )
+                job_id = created.json()["jobId"]
+                self.assertEqual(client.put(f"/jobs/{job_id}/chunk", headers=headers, content=b"hello-").status_code, 200)
+                self.assertEqual(client.put(f"/jobs/{job_id}/chunk", headers=headers, content=b"world").status_code, 200)
+                self.assertEqual(client.post(f"/jobs/{job_id}/finalize", headers=headers).status_code, 200)
+
+                result = None
+                for _ in range(40):
+                    resp = client.get(f"/jobs/{job_id}", headers=headers).json()
+                    if resp["status"] == "done":
+                        result = resp
+                        break
+                    time.sleep(0.05)
+
+                self.assertIsNotNone(result)
+                self.assertEqual(len(result["skips"]), 1)
+                self.assertEqual(result["skips"][0]["endMs"], 30000)
+                self.assertTrue(result["transcriptVtt"].startswith("WEBVTT"))
+                self.assertEqual(list(Path(tmpdir).iterdir()), [])
+            finally:
+                app.state.skip_state.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

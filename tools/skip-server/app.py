@@ -1,0 +1,242 @@
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+import hmac
+import logging
+import queue
+import threading
+import time
+import uuid
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from config import Settings, load_settings
+from llm import SkipSegment, detect_skips
+from transcriber import Segment, segments_to_vtt, transcribe_in_subprocess
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("skip-server")
+
+
+class CreateJobRequest(BaseModel):
+    feedTitle: str = ""
+    episodeTitle: str = ""
+    description: str = ""
+    durationMs: int = 0
+    rssTranscript: Optional[str] = None
+    filename: str = Field(default="episode.mp3", max_length=255)
+
+
+@dataclass
+class JobRecord:
+    job_id: str
+    audio_path: Path
+    feed_title: str
+    episode_title: str
+    description: str
+    duration_ms: int
+    rss_transcript: Optional[str]
+    status: str = "uploading"
+    bytes_received: int = 0
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    skips: List[Dict[str, Any]] = field(default_factory=list)
+    transcript_vtt: Optional[str] = None
+    error: Optional[str] = None
+
+
+class SkipServerState:
+    def __init__(
+        self,
+        settings: Settings,
+        transcribe_fn: Callable[[Path, str], List[Segment]] = transcribe_in_subprocess,
+        detect_fn: Callable[..., List[SkipSegment]] = detect_skips,
+    ) -> None:
+        self.settings = settings
+        self.transcribe_fn = transcribe_fn
+        self.detect_fn = detect_fn
+        self.jobs: Dict[str, JobRecord] = {}
+        self.lock = threading.Lock()
+        self.job_queue: "queue.Queue[str]" = queue.Queue()
+        self._stop_event = threading.Event()
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self.job_queue.put("")
+        self._worker.join(timeout=5.0)
+
+    def cleanup_expired_jobs(self) -> None:
+        now = time.time()
+        with self.lock:
+            expired_ids = [
+                job_id
+                for job_id, job in self.jobs.items()
+                if job.status in ("done", "error") and (now - job.updated_at) > self.settings.job_ttl_seconds
+            ]
+            for job_id in expired_ids:
+                job = self.jobs.pop(job_id)
+                self._remove_audio(job.audio_path)
+
+    def _remove_audio(self, path: Path) -> None:
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            logger.warning("Failed to delete temp audio file: %s", path)
+
+    def _worker_loop(self) -> None:
+        while not self._stop_event.is_set():
+            job_id = self.job_queue.get()
+            if not job_id or self._stop_event.is_set():
+                continue
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if job is None:
+                    continue
+                job.status = "processing"
+                job.updated_at = time.time()
+
+            try:
+                logger.info("Processing job %s (%s)", job.job_id, job.episode_title)
+                segments = self.transcribe_fn(job.audio_path, self.settings.whisper_model)
+                self._remove_audio(job.audio_path)
+                skips = self.detect_fn(
+                    self.settings,
+                    job.feed_title,
+                    job.episode_title,
+                    job.description,
+                    job.duration_ms,
+                    segments,
+                    job.rss_transcript,
+                )
+                transcript_vtt = segments_to_vtt(segments) if segments else None
+                with self.lock:
+                    job.skips = [skip.to_dict() for skip in skips]
+                    job.transcript_vtt = transcript_vtt
+                    job.status = "done"
+                    job.updated_at = time.time()
+                logger.info("Finished job %s: found %d skip segments", job.job_id, len(skips))
+            except Exception as exc:
+                self._remove_audio(job.audio_path)
+                logger.exception("Job %s failed", job.job_id)
+                with self.lock:
+                    job.status = "error"
+                    job.error = str(exc)
+                    job.updated_at = time.time()
+
+
+def create_app(
+    settings: Optional[Settings] = None,
+    transcribe_fn: Callable[[Path, str], List[Segment]] = transcribe_in_subprocess,
+    detect_fn: Callable[..., List[SkipSegment]] = detect_skips,
+) -> FastAPI:
+    resolved_settings = settings or load_settings()
+    state = SkipServerState(resolved_settings, transcribe_fn=transcribe_fn, detect_fn=detect_fn)
+    app = FastAPI(title="AntennaPod Skip Server")
+    app.state.skip_state = state
+
+    def verify_auth(authorization: Optional[str] = Header(default=None)) -> None:
+        expected = resolved_settings.server_token
+        if not expected:
+            return
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
+        provided = authorization[len("Bearer "):].strip()
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid bearer token")
+
+    @app.get("/health", dependencies=[Depends(verify_auth)])
+    def health() -> Dict[str, Any]:
+        state.cleanup_expired_jobs()
+        return {
+            "status": "ok",
+            "provider": resolved_settings.llm_provider,
+            "model": resolved_settings.active_model,
+            "whisperModel": resolved_settings.whisper_model,
+            "queueDepth": state.job_queue.qsize(),
+        }
+
+    @app.post("/jobs", dependencies=[Depends(verify_auth)])
+    def create_job(payload: CreateJobRequest) -> Dict[str, Any]:
+        state.cleanup_expired_jobs()
+        job_id = uuid.uuid4().hex
+        suffix = Path(payload.filename).suffix or ".mp3"
+        if len(suffix) > 10 or not suffix.replace(".", "").isalnum():
+            suffix = ".mp3"
+        audio_path = resolved_settings.work_dir / f"{job_id}{suffix}"
+        audio_path.write_bytes(b"")
+        job = JobRecord(
+            job_id=job_id,
+            audio_path=audio_path,
+            feed_title=payload.feedTitle,
+            episode_title=payload.episodeTitle,
+            description=payload.description,
+            duration_ms=payload.durationMs,
+            rss_transcript=payload.rssTranscript,
+        )
+        with state.lock:
+            state.jobs[job_id] = job
+        return {"jobId": job_id}
+
+    @app.put("/jobs/{job_id}/chunk", dependencies=[Depends(verify_auth)])
+    async def upload_chunk(job_id: str, request: Request) -> Dict[str, Any]:
+        with state.lock:
+            job = state.jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+            if job.status != "uploading":
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job is not accepting chunks")
+        body = await request.body()
+        with state.lock:
+            if job.bytes_received + len(body) > resolved_settings.max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Upload exceeds max size",
+                )
+            with job.audio_path.open("ab") as handle:
+                handle.write(body)
+            job.bytes_received += len(body)
+            job.updated_at = time.time()
+            total = job.bytes_received
+        return {"jobId": job_id, "bytesReceived": total}
+
+    @app.post("/jobs/{job_id}/finalize", dependencies=[Depends(verify_auth)])
+    def finalize_job(job_id: str) -> Dict[str, Any]:
+        with state.lock:
+            job = state.jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+            if job.status != "uploading":
+                return {"jobId": job_id, "status": job.status}
+            if job.bytes_received == 0:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No audio uploaded")
+            job.status = "queued"
+            job.updated_at = time.time()
+        state.job_queue.put(job_id)
+        return {"jobId": job_id, "status": "queued"}
+
+    @app.get("/jobs/{job_id}", dependencies=[Depends(verify_auth)])
+    def get_job(job_id: str) -> Dict[str, Any]:
+        with state.lock:
+            job = state.jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+            return {
+                "jobId": job.job_id,
+                "status": job.status,
+                "skips": job.skips,
+                "transcriptVtt": job.transcript_vtt,
+                "error": job.error,
+            }
+
+    return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    cfg = load_settings()
+    uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port)

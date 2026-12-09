@@ -93,6 +93,11 @@ public abstract class UserPreferences {
     public static final String PREF_PAUSE_PLAYBACK_FOR_FOCUS_LOSS = "prefPauseForFocusLoss";
     private static final String PREF_TIME_RESPECTS_SPEED = "prefPlaybackTimeRespectsSpeed";
     public static final String PREF_STREAM_OVER_DOWNLOAD = "prefStreamOverDownload";
+    public static final String PREF_AI_SKIP_ENABLED = "prefAiSkipEnabled";
+    public static final String PREF_AI_SKIP_SERVER_URL = "prefAiSkipServerUrl";
+    public static final String PREF_AI_SKIP_SERVER_TOKEN = "prefAiSkipServerToken";
+    public static final String PREF_AI_SKIP_WIFI_ONLY = "prefAiSkipWifiOnly";
+    public static final String PREF_AI_SKIP_SAVE_TRANSCRIPT = "prefAiSkipSaveTranscript";
 
     // Network
     private static final String PREF_ENQUEUE_DOWNLOADED = "prefEnqueueDownloaded";
@@ -912,5 +917,45 @@ public abstract class UserPreferences {
 
     public static void setPrefFilterAllEpisodes(String filter) {
         prefs.edit().putString(PREF_FILTER_ALL_EPISODES, filter).apply();
+    }
+
+    public static boolean isAiSkipEnabled() {
+        return prefs.getBoolean(PREF_AI_SKIP_ENABLED, false);
+    }
+
+    public static void setAiSkipEnabled(boolean enabled) {
+        prefs.edit().putBoolean(PREF_AI_SKIP_ENABLED, enabled).apply();
+    }
+
+    public static String getAiSkipServerUrl() {
+        return prefs.getString(PREF_AI_SKIP_SERVER_URL, "").trim();
+    }
+
+    public static void setAiSkipServerUrl(String url) {
+        prefs.edit().putString(PREF_AI_SKIP_SERVER_URL, url == null ? "" : url.trim()).apply();
+    }
+
+    public static String getAiSkipServerToken() {
+        return prefs.getString(PREF_AI_SKIP_SERVER_TOKEN, "").trim();
+    }
+
+    public static void setAiSkipServerToken(String token) {
+        prefs.edit().putString(PREF_AI_SKIP_SERVER_TOKEN, token == null ? "" : token.trim()).apply();
+    }
+
+    public static boolean isAiSkipWifiOnly() {
+        return prefs.getBoolean(PREF_AI_SKIP_WIFI_ONLY, false);
+    }
+
+    public static void setAiSkipWifiOnly(boolean wifiOnly) {
+        prefs.edit().putBoolean(PREF_AI_SKIP_WIFI_ONLY, wifiOnly).apply();
+    }
+
+    public static boolean isAiSkipSaveTranscript() {
+        return prefs.getBoolean(PREF_AI_SKIP_SAVE_TRANSCRIPT, true);
+    }
+
+    public static void setAiSkipSaveTranscript(boolean saveTranscript) {
+        prefs.edit().putBoolean(PREF_AI_SKIP_SAVE_TRANSCRIPT, saveTranscript).apply();
     }
 }

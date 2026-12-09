@@ -1065,4 +1065,22 @@
     <string name="wearos_play_on_phone" tools:ignore="UnusedResources">Play on phone</string>
     <string name="wearos_browse_phone" tools:ignore="UnusedResources">Browse phone</string>
     <string name="wearos_open_on_phone" tools:ignore="UnusedResources">Open on phone</string>
+
+    <string name="pref_ai_skip_category">AI ad skipping</string>
+    <string name="pref_ai_skip_enabled_title">Automatically skip detected ads</string>
+    <string name="pref_ai_skip_enabled_sum">Analyze downloaded episodes in the background and skip sponsor/ad segments during playback</string>
+    <string name="pref_ai_skip_server_title">Skip server</string>
+    <string name="pref_ai_skip_server_sum_not_configured">Not configured</string>
+    <string name="pref_ai_skip_wifi_only_title">Analyze on Wi-Fi only</string>
+    <string name="pref_ai_skip_wifi_only_sum">Wait for an unmetered Wi-Fi connection before uploading downloaded episodes</string>
+    <string name="pref_ai_skip_save_transcript_title">Save generated transcripts</string>
+    <string name="pref_ai_skip_save_transcript_sum">Save the Whisper transcript when a podcast does not provide one</string>
+    <string name="ai_skip_server_url_label">Server URL (e.g. https://skips.commandquest.app)</string>
+    <string name="ai_skip_server_token_label">Bearer token</string>
+    <string name="ai_skip_server_test_label">Test</string>
+    <string name="ai_skip_server_testing">Testing connection…</string>
+    <string name="ai_skip_server_test_ok">Connected (%1$s / %2$s)</string>
+    <string name="ai_skip_server_test_failed">Connection failed: %1$s</string>
+    <string name="ai_skip_server_url_empty">Enter a server URL first</string>
+    <string name="ai_skip_skipped_snackbar">Skipped %1$s (%2$ds)</string>
 </resources>
