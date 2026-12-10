@@ -241,6 +241,73 @@ class SkipServerCoreTests(unittest.TestCase):
             finally:
                 app.state.skip_state.stop()
 
+    def test_episode_key_deduplicates_unless_forced_if_installed(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from app import create_app
+            from llm import SkipSegment
+        except ImportError:
+            self.skipTest("fastapi not installed in system python")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(
+                host="127.0.0.1",
+                port=8787,
+                llm_provider="openai",
+                openai_model="gpt-5-nano",
+                gemini_model="gemini-2.5-flash-lite",
+                whisper_model="test-whisper",
+                use_keychain=False,
+                job_ttl_seconds=3600,
+                max_upload_bytes=1024 * 1024,
+                work_dir=Path(tmpdir),
+                server_token="",
+                openai_api_key="test-key",
+                gemini_api_key="",
+            )
+            transcribe_calls = []
+
+            def fake_transcribe(audio_path: Path, model_name: str):
+                transcribe_calls.append(audio_path.name)
+                return [Segment(start_ms=0, end_ms=10000, text="Ad break")]
+
+            def fake_detect(*args, **kwargs):
+                return [SkipSegment(start_ms=0, end_ms=10000, label="ad", summary="test")]
+
+            app = create_app(settings=settings, transcribe_fn=fake_transcribe, detect_fn=fake_detect)
+            try:
+                client = TestClient(app)
+                first = client.post(
+                    "/jobs",
+                    json={"episodeTitle": "Ep", "episodeKey": "show|ep|60000|10", "durationMs": 60000},
+                ).json()
+                self.assertFalse(first["alreadyUploaded"])
+                job_id = first["jobId"]
+                client.put(f"/jobs/{job_id}/chunk", content=b"0123456789")
+                client.post(f"/jobs/{job_id}/finalize")
+                for _ in range(50):
+                    if client.get(f"/jobs/{job_id}").json()["status"] == "done":
+                        break
+                    time.sleep(0.02)
+
+                dup = client.post(
+                    "/jobs",
+                    json={"episodeTitle": "Ep", "episodeKey": "show|ep|60000|10", "durationMs": 60000},
+                ).json()
+                self.assertTrue(dup["alreadyUploaded"])
+                self.assertEqual(dup["jobId"], job_id)
+                self.assertEqual(dup["status"], "done")
+                self.assertEqual(len(transcribe_calls), 1)
+
+                forced = client.post(
+                    "/jobs",
+                    json={"episodeTitle": "Ep", "episodeKey": "show|ep|60000|10", "durationMs": 60000, "force": True},
+                ).json()
+                self.assertFalse(forced["alreadyUploaded"])
+                self.assertNotEqual(forced["jobId"], job_id)
+            finally:
+                app.state.skip_state.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

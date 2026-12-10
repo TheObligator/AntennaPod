@@ -56,6 +56,67 @@ public final class SkipSegmentStorage {
         return new File(fileUrl);
     }
 
+    @Nullable
+    public static File getJobFile(@Nullable FeedMedia media) {
+        if (media == null) {
+            return null;
+        }
+        String fileUrl = media.getSkipJobFileUrl();
+        if (fileUrl == null) {
+            return null;
+        }
+        return new File(fileUrl);
+    }
+
+    public static void writePendingJob(@NonNull File jobFile, @NonNull String jobId,
+                                       @NonNull String serverUrl, long audioSize) throws IOException {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("jobId", jobId);
+            obj.put("serverUrl", serverUrl);
+            obj.put("audioSize", audioSize);
+        } catch (JSONException e) {
+            throw new IOException("Failed to serialize pending skip job", e);
+        }
+        try (FileOutputStream outputStream = new FileOutputStream(jobFile, false)) {
+            outputStream.write(obj.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    @Nullable
+    public static PendingJob readPendingJob(@Nullable FeedMedia media) {
+        File jobFile = getJobFile(media);
+        if (jobFile == null || !jobFile.exists()) {
+            return null;
+        }
+        StringBuilder content = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(jobFile), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                content.append(line).append('\n');
+            }
+            JSONObject obj = new JSONObject(content.toString());
+            String jobId = obj.optString("jobId", "");
+            String serverUrl = obj.optString("serverUrl", "");
+            long audioSize = obj.optLong("audioSize", -1L);
+            if (jobId.isEmpty() || serverUrl.isEmpty()) {
+                return null;
+            }
+            return new PendingJob(jobId, serverUrl, audioSize);
+        } catch (IOException | JSONException e) {
+            Log.w(TAG, "Failed to read pending skip job from " + jobFile.getAbsolutePath(), e);
+            return null;
+        }
+    }
+
+    public static void clearPendingJob(@Nullable FeedMedia media) {
+        File jobFile = getJobFile(media);
+        if (jobFile != null && jobFile.exists() && !jobFile.delete()) {
+            Log.w(TAG, "Failed to delete pending skip job file " + jobFile.getAbsolutePath());
+        }
+    }
+
     public static void setActiveStatus(long mediaId, @NonNull SkipAnalysisStatus status) {
         if (mediaId <= 0L) {
             return;
@@ -187,6 +248,7 @@ public final class SkipSegmentStorage {
     public static void clearAllForMedia(long mediaId, @Nullable FeedMedia media) {
         clearActiveStatus(mediaId, null);
         clearFailure(media);
+        clearPendingJob(media);
         File skipFile = getSkipFile(media);
         if (skipFile != null) {
             CACHE.remove(skipFile.getAbsolutePath());
@@ -341,6 +403,20 @@ public final class SkipSegmentStorage {
             this.lastModified = lastModified;
             this.length = length;
             this.segments = segments;
+        }
+    }
+
+    public static final class PendingJob {
+        @NonNull
+        public final String jobId;
+        @NonNull
+        public final String serverUrl;
+        public final long audioSize;
+
+        public PendingJob(@NonNull String jobId, @NonNull String serverUrl, long audioSize) {
+            this.jobId = jobId;
+            this.serverUrl = serverUrl;
+            this.audioSize = audioSize;
         }
     }
 

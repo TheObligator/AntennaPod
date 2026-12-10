@@ -11,6 +11,7 @@ import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
 
 from config import Settings, load_settings
 from llm import SkipSegment, detect_skips
@@ -28,6 +29,8 @@ class CreateJobRequest(BaseModel):
     rssTranscript: Optional[str] = None
     filename: str = Field(default="episode.mp3", max_length=255)
     priority: bool = False
+    episodeKey: Optional[str] = Field(default=None, max_length=512)
+    force: bool = False
 
 
 @dataclass
@@ -40,6 +43,7 @@ class JobRecord:
     duration_ms: int
     rss_transcript: Optional[str]
     priority: bool = False
+    episode_key: Optional[str] = None
     status: str = "uploading"
     bytes_received: int = 0
     created_at: float = field(default_factory=time.time)
@@ -103,7 +107,7 @@ class SkipServerState:
                 continue
             with self.lock:
                 job = self.jobs.get(job_id)
-                if job is None:
+                if job is None or job.status != "queued":
                     continue
                 job.status = "processing"
                 job.updated_at = time.time()
@@ -171,6 +175,25 @@ def create_app(
     @app.post("/jobs", dependencies=[Depends(verify_auth)])
     def create_job(payload: CreateJobRequest) -> Dict[str, Any]:
         state.cleanup_expired_jobs()
+        episode_key = (payload.episodeKey or "").strip() or None
+        if episode_key and not payload.force:
+            promote_id = None
+            with state.lock:
+                for existing in state.jobs.values():
+                    if existing.episode_key == episode_key and existing.status in ("queued", "processing", "done"):
+                        if payload.priority and existing.status == "queued" and not existing.priority:
+                            existing.priority = True
+                            promote_id = existing.job_id
+                        existing_id = existing.job_id
+                        existing_status = existing.status
+                        break
+                else:
+                    existing_id = None
+                    existing_status = None
+            if promote_id:
+                state.enqueue_job(promote_id, True)
+            if existing_id:
+                return {"jobId": existing_id, "alreadyUploaded": True, "status": existing_status}
         job_id = uuid.uuid4().hex
         suffix = Path(payload.filename).suffix or ".mp3"
         if len(suffix) > 10 or not suffix.replace(".", "").isalnum():
@@ -186,10 +209,11 @@ def create_app(
             duration_ms=payload.durationMs,
             rss_transcript=payload.rssTranscript,
             priority=payload.priority,
+            episode_key=episode_key,
         )
         with state.lock:
             state.jobs[job_id] = job
-        return {"jobId": job_id}
+        return {"jobId": job_id, "alreadyUploaded": False}
 
     @app.put("/jobs/{job_id}/chunk", dependencies=[Depends(verify_auth)])
     async def upload_chunk(job_id: str, request: Request) -> Dict[str, Any]:
@@ -199,7 +223,15 @@ def create_app(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
             if job.status != "uploading":
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job is not accepting chunks")
-        body = await request.body()
+        try:
+            body = await request.body()
+        except ClientDisconnect:
+            logger.warning("Client disconnected during chunk upload for job %s", job_id)
+            with state.lock:
+                abandoned = state.jobs.pop(job_id, None)
+            if abandoned is not None:
+                state._remove_audio(abandoned.audio_path)
+            raise HTTPException(status_code=499, detail="Client disconnected")
         with state.lock:
             if job.bytes_received + len(body) > resolved_settings.max_upload_bytes:
                 raise HTTPException(
