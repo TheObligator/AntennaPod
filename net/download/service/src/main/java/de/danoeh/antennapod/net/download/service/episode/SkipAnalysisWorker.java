@@ -16,12 +16,16 @@ import androidx.work.Constraints;
 import androidx.work.Data;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.ForegroundInfo;
+import androidx.work.ListenableWorker;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
-import androidx.work.Worker;
 import androidx.work.WorkerParameters;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.MoreExecutors;
 import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
@@ -63,7 +67,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class SkipAnalysisWorker extends Worker {
+public class SkipAnalysisWorker extends ListenableWorker {
     private static final String TAG = "SkipAnalysisWorker";
     public static final String WORK_TAG = "SkipAnalysis";
     public static final String WORK_TAG_MEDIA_ID_PREFIX = "SkipAnalysisMediaId:";
@@ -82,10 +86,14 @@ public class SkipAnalysisWorker extends Worker {
     private static final MediaType MEDIA_TYPE_JSON = MediaType.get("application/json; charset=utf-8");
     private static final MediaType MEDIA_TYPE_OCTET_STREAM = MediaType.get("application/octet-stream");
     private static final ExecutorService BACKLOG_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ListeningExecutorService WORKER_EXECUTOR =
+            MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
     private static final AtomicInteger ACTIVE_WORKERS = new AtomicInteger(0);
 
     @Nullable
     private volatile String currentEpisodeTitle;
+    @Nullable
+    private volatile ListenableFuture<Result> activeWorkFuture;
 
     public SkipAnalysisWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -250,11 +258,11 @@ public class SkipAnalysisWorker extends Worker {
 
     @NonNull
     @Override
-    public ForegroundInfo getForegroundInfo() {
-        return new ForegroundInfo(
+    public ListenableFuture<ForegroundInfo> getForegroundInfoAsync() {
+        return Futures.immediateFuture(new ForegroundInfo(
                 R.id.notification_skip_analysis,
                 buildNotification(getApplicationContext().getString(R.string.ai_skip_analyzing_notification),
-                        currentEpisodeTitle));
+                        currentEpisodeTitle)));
     }
 
     @NonNull
@@ -306,7 +314,23 @@ public class SkipAnalysisWorker extends Worker {
 
     @NonNull
     @Override
-    public Result doWork() {
+    public ListenableFuture<Result> startWork() {
+        ListenableFuture<Result> future = WORKER_EXECUTOR.submit(this::doWork);
+        activeWorkFuture = future;
+        return future;
+    }
+
+    @Override
+    public void onStopped() {
+        super.onStopped();
+        ListenableFuture<Result> future = activeWorkFuture;
+        if (future != null) {
+            future.cancel(true);
+        }
+    }
+
+    @NonNull
+    private Result doWork() {
         long mediaId = getInputData().getLong(WORK_DATA_MEDIA_ID, 0L);
         boolean priority = getInputData().getBoolean(WORK_DATA_PRIORITY, false);
         if (!priority && !UserPreferences.isAiSkipEnabled()) {
@@ -396,6 +420,10 @@ public class SkipAnalysisWorker extends Worker {
             enqueueNextUnparsedIfEnabled(getApplicationContext(), getId());
             return Result.failure();
         } catch (IOException | JSONException e) {
+            if (isStopped()) {
+                updateActiveStage(mediaId, SkipAnalysisStatus.queued(null, getId()), STAGE_QUEUED, null);
+                return Result.retry();
+            }
             Log.w(TAG, "Transient error analyzing episode " + mediaId, e);
             boolean isTimeout = e instanceof SocketTimeoutException;
             String reason = formatErrorReason(e);
