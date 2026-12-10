@@ -50,6 +50,51 @@
                             squareImageView:direction="width"
                             tools:src="@tools:sample/avatars" />
 
+                        <LinearLayout
+                            android:id="@+id/skipStatusBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="top|end"
+                            android:layout_margin="6dp"
+                            android:background="@drawable/bg_skip_badge"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="2dp"
+                            android:visibility="gone">
+
+                            <ProgressBar
+                                android:id="@+id/progressSkipParsing"
+                                android:layout_width="12dp"
+                                android:layout_height="12dp"
+                                android:layout_marginEnd="3dp"
+                                android:indeterminate="true"
+                                android:visibility="gone"
+                                style="?android:attr/progressBarStyleSmall" />
+
+                            <ImageView
+                                android:id="@+id/ivSkipParsed"
+                                android:layout_width="12sp"
+                                android:layout_height="12sp"
+                                android:layout_marginEnd="2dp"
+                                android:contentDescription="@string/ai_skip_parsed_label"
+                                android:visibility="gone"
+                                app:srcCompat="@drawable/ic_check"
+                                app:tint="?attr/icon_green" />
+
+                            <TextView
+                                android:id="@+id/txtvSkipCount"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:textColor="?android:attr/textColorPrimary"
+                                android:textSize="12sp"
+                                android:visibility="gone"
+                                tools:text="3 ads" />
+
+                        </LinearLayout>
+
                         <ImageView
                             android:layout_width="48dp"
                             android:layout_height="48dp"

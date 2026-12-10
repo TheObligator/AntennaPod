@@ -57,9 +57,13 @@ public class AutomaticDownloadAlgorithm {
 
                 for (FeedItem newItem : newItems) {
                     FeedPreferences feedPrefs = newItem.getFeed().getPreferences();
+                    if (!feedPrefs.getDescriptionFilter().isEmpty() && newItem.getDescription() == null) {
+                        DBReader.loadDescriptionOfFeedItem(newItem);
+                    }
                     boolean shouldAdd = (autoDownloadQueueEnabled && newItem.isTagged(FeedItem.TAG_QUEUE))
                             || (feedPrefs.isAutoDownload(globalAutoDownloadEnabled)
                             && feedPrefs.getTitleFilter().matches(newItem)
+                            && feedPrefs.getDescriptionFilter().matches(newItem)
                             && feedPrefs.getFilter().shouldAutoDownload(newItem));
                     if (shouldAdd) {
                         candidates.add(newItem);

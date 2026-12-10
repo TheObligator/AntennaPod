@@ -4,6 +4,7 @@ import android.database.Cursor;
 import android.database.CursorWrapper;
 import android.text.TextUtils;
 import androidx.annotation.NonNull;
+import de.danoeh.antennapod.model.feed.FeedDescriptionFilter;
 import de.danoeh.antennapod.model.feed.FeedFilter;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
 import de.danoeh.antennapod.model.feed.FeedTitleFilter;
@@ -29,6 +30,8 @@ public class FeedPreferencesCursor extends CursorWrapper {
     private final int indexMinimalDurationFilter;
     private final int indexTitleFilterInclude;
     private final int indexTitleFilterExclude;
+    private final int indexDescriptionFilterInclude;
+    private final int indexDescriptionFilterExclude;
     private final int indexFeedPlaybackSpeed;
     private final int indexFeedSkipSilence;
     private final int indexAutoSkipIntro;
@@ -51,6 +54,8 @@ public class FeedPreferencesCursor extends CursorWrapper {
         indexMinimalDurationFilter = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_MINIMAL_DURATION_FILTER);
         indexTitleFilterInclude = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_TITLE_FILTER_INCLUDE);
         indexTitleFilterExclude = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_TITLE_FILTER_EXCLUDE);
+        indexDescriptionFilterInclude = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_DESCRIPTION_FILTER_INCLUDE);
+        indexDescriptionFilterExclude = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_DESCRIPTION_FILTER_EXCLUDE);
         indexFeedPlaybackSpeed = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_FEED_PLAYBACK_SPEED);
         indexFeedSkipSilence = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_FEED_SKIP_SILENCE);
         indexAutoSkipIntro = cursor.getColumnIndexOrThrow(PodDBAdapter.KEY_FEED_SKIP_INTRO);
@@ -80,6 +85,8 @@ public class FeedPreferencesCursor extends CursorWrapper {
                 new FeedFilter(getString(indexIncludeFilter),
                         getString(indexExcludeFilter), getInt(indexMinimalDurationFilter)),
                 new FeedTitleFilter(getString(indexTitleFilterInclude), getString(indexTitleFilterExclude)),
+                new FeedDescriptionFilter(
+                        getString(indexDescriptionFilterInclude), getString(indexDescriptionFilterExclude)),
                 getFloat(indexFeedPlaybackSpeed),
                 getInt(indexAutoSkipIntro),
                 getInt(indexAutoSkipEnding),

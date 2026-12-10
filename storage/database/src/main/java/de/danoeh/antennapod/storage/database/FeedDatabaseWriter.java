@@ -157,7 +157,8 @@ public abstract class FeedDatabaseWriter {
                             || priorMostRecentDate == null
                             || priorMostRecentDate.before(item.getPubDate())
                             || priorMostRecentDate.equals(item.getPubDate()))
-                            && savedFeed.getPreferences().getTitleFilter().matches(item);
+                            && savedFeed.getPreferences().getTitleFilter().matches(item)
+                            && savedFeed.getPreferences().getDescriptionFilter().matches(item);
                     if (savedFeed.getState() == Feed.STATE_SUBSCRIBED && shouldPerformNewEpisodesAction) {
                         FeedPreferences.NewEpisodesAction action = savedFeed.getPreferences().getNewEpisodesAction();
                         if (action == FeedPreferences.NewEpisodesAction.GLOBAL) {
