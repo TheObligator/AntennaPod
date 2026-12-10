@@ -5,7 +5,7 @@ import unittest
 
 from config import Settings
 from llm import _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
-from transcriber import Segment, segments_to_prompt_text, segments_to_vtt
+from transcriber import Segment, fill_transcript_holes, find_transcript_holes, segments_to_prompt_text, segments_to_vtt
 
 
 class SkipServerCoreTests(unittest.TestCase):
@@ -22,6 +22,42 @@ class SkipServerCoreTests(unittest.TestCase):
     def test_segments_to_prompt_text(self) -> None:
         segments = [Segment(start_ms=65000, end_ms=72000, text="Use promo code TEST")]
         self.assertEqual(segments_to_prompt_text(segments), "[01:05-01:12] Use promo code TEST")
+
+    def test_find_transcript_holes_detects_gaps_and_sparse_segments(self) -> None:
+        dense = "x" * 150
+        segments = [
+            {"start": 0.0, "end": 10.0, "text": dense},
+            {"start": 30.0, "end": 60.0, "text": "We'll see you next time."},
+            {"start": 60.0, "end": 70.0, "text": dense},
+            {"start": 76.0, "end": 86.0, "text": dense},
+        ]
+        self.assertEqual(find_transcript_holes(segments, 100.0), [(10.0, 60.0), (86.0, 100.0)])
+        self.assertEqual(find_transcript_holes(segments[2:], 90.0)[0], (0.0, 60.0))
+
+    def test_fill_transcript_holes_replaces_dropped_ad(self) -> None:
+        dense = "x" * 450
+        segments = [
+            {"start": 0.0, "end": 30.0, "text": dense},
+            {"start": 30.0, "end": 60.0, "text": "We'll see you next time."},
+            {"start": 60.0, "end": 90.0, "text": dense},
+        ]
+
+        def transcribe_range(start: float, end: float):
+            if start != 35.0:
+                return [{"start": start, "end": end, "text": "Thank you."}]
+            return [{"start": 35.0, "end": 60.5, "text": "Sponsored by Pacific Life Insurance." * 5}]
+
+        filled = fill_transcript_holes(segments, 90.0, transcribe_range)
+        self.assertEqual(len(filled), 3)
+        self.assertIn("Pacific Life", filled[1]["text"])
+        self.assertEqual((filled[1]["start"], filled[1]["end"]), (35.0, 60.0))
+
+    def test_fill_transcript_holes_keeps_original_when_retry_finds_nothing(self) -> None:
+        segments = [{"start": 0.0, "end": 30.0, "text": "Theme music."}]
+        filled = fill_transcript_holes(
+            segments, 30.0, lambda start, end: [{"start": start, "end": end, "text": "Thank you."}]
+        )
+        self.assertEqual(filled, segments)
 
     def test_parse_timestamp_value_handles_ms_and_strings(self) -> None:
         self.assertEqual(parse_timestamp_value(12500), 12500)
