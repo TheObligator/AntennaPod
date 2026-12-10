@@ -172,4 +172,28 @@ public class AiSkipControllerTest {
 
         SkipSegmentStorage.clearAllForMedia(media.getId(), media);
     }
+
+    @Test
+    public void testPendingJobRoundTripAndCleanup() throws Exception {
+        File audioFile = tempFolder.newFile("episode4.mp3");
+        FeedMedia media = new FeedMedia(null, "https://example.com/episode4.mp3", 1000L, "audio/mpeg");
+        media.setId(888L);
+        media.setLocalFileUrl(audioFile.getAbsolutePath());
+
+        assertNull(SkipSegmentStorage.readPendingJob(media));
+
+        File jobFile = SkipSegmentStorage.getJobFile(media);
+        assertNotNull(jobFile);
+        SkipSegmentStorage.writePendingJob(jobFile, "job-abc-123", "https://skips.example.com", 42000L);
+
+        SkipSegmentStorage.PendingJob pending = SkipSegmentStorage.readPendingJob(media);
+        assertNotNull(pending);
+        assertEquals("job-abc-123", pending.jobId);
+        assertEquals("https://skips.example.com", pending.serverUrl);
+        assertEquals(42000L, pending.audioSize);
+
+        SkipSegmentStorage.clearAllForMedia(media.getId(), media);
+        assertNull(SkipSegmentStorage.readPendingJob(media));
+        assertFalse(jobFile.exists());
+    }
 }
