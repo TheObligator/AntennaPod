@@ -1,6 +1,6 @@
 # AntennaPod Skip Server (macOS / Apple Silicon)
 
-Lightweight single-worker FIFO server that transcribes downloaded podcast episodes locally with `mlx-whisper` (`whisper-large-v3-turbo`) and detects ad/sponsor skip segments via OpenAI (`gpt-5-nano`) or Gemini (`gemini-2.5-flash-lite`).
+Lightweight single-worker FIFO server that transcribes downloaded podcast episodes locally with `mlx-whisper` (`whisper-large-v3-turbo`) and detects ad/sponsor skip segments via OpenAI (`gpt-6-luna`) or Gemini (`gemini-2.5-flash-lite`).
 
 ## 1. Prerequisites
 - macOS on Apple Silicon (M1/M2/M3/M4)
@@ -15,7 +15,7 @@ cp tools/skip-server/.env.example tools/skip-server/.env
 ```
 
 Choose your LLM provider in `tools/skip-server/.env`:
-- `LLM_PROVIDER=openai` (`OPENAI_MODEL=gpt-5-nano`)
+- `LLM_PROVIDER=openai` (`OPENAI_MODEL=gpt-6-luna`, `OPENAI_REASONING_EFFORT=low`)
 - or `LLM_PROVIDER=gemini` (`GEMINI_MODEL=gemini-2.5-flash-lite`)
 
 ## 3. Store Secrets in macOS Keychain (No Plaintext Keys on Disk)
