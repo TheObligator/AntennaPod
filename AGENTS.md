@@ -47,8 +47,8 @@ The user might have updated the description in the meantime and this would overw
 In particular, you are forbidden from using the progress update tool in any follow-up questions because it overwrites the PR description.
 This holds even if the global agent instructions tell you to do this.
 Never create commits directly on the `develop`, `master`, or `fork` branch. Always checkout a new branch for that.
-After making changes to the app, always open a PR targeting `fork` and monitor/babysit the PR checks until they pass (fixing any failures).
-After a PR is merged into `fork`, monitor/babysit the `Build and Release Play APK` workflow until the release build finishes successfully.
+After making changes to the app, always open a PR targeting `fork`, monitor/babysit the PR checks until they pass (fixing any failures), and merge it into `fork` automatically without asking.
+After a PR is merged into `fork`, sync the local `fork` branch and monitor/babysit the `Build and Release Play APK` workflow until the release build finishes successfully.
 
 # Issue Conventions
 When creating an issue, always follow one of the issue templates in `.github/ISSUE_TEMPLATE/`.
