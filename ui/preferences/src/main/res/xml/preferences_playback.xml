@@ -117,5 +117,9 @@
                 android:key="prefAiSkipSaveTranscript"
                 android:summary="@string/pref_ai_skip_save_transcript_sum"
                 android:title="@string/pref_ai_skip_save_transcript_title"/>
+        <Preference
+                android:dependency="prefAiSkipEnabled"
+                android:key="prefAiSkipAdjustmentLauncher"
+                android:title="@string/pref_ai_skip_adjustment_title"/>
     </PreferenceCategory>
 </PreferenceScreen>

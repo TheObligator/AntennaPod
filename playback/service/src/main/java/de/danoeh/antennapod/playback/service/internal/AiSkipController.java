@@ -13,7 +13,7 @@ import java.util.Set;
 
 public class AiSkipController {
     private static final long MIN_REMAINING_TO_SKIP_MS = 1000L;
-    private static final long ADJACENT_SEGMENT_GAP_MS = 5000L;
+    private static final long DEFAULT_ADJACENT_SEGMENT_GAP_MS = UserPreferences.DEFAULT_AI_SKIP_CHAIN_GAP_MS;
 
     private long currentMediaId = -1L;
     private List<SkipSegment> segments = Collections.emptyList();
@@ -40,48 +40,70 @@ public class AiSkipController {
         if (!UserPreferences.isAiSkipEnabled()) {
             return null;
         }
-        return findSegmentToSkipUnchecked(positionMs, durationMs);
+        return findSegmentToSkipUnchecked(positionMs, durationMs,
+                UserPreferences.getAiSkipStartAdjustmentMs(),
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                UserPreferences.getAiSkipChainGapMs());
     }
 
     @Nullable
     public synchronized SkipSegment findSegmentToSkipUnchecked(long positionMs, long durationMs) {
+        return findSegmentToSkipUnchecked(positionMs, durationMs, 0L, 0L, DEFAULT_ADJACENT_SEGMENT_GAP_MS);
+    }
+
+    @Nullable
+    public synchronized SkipSegment findSegmentToSkipUnchecked(long positionMs, long durationMs,
+                                                               long startAdjustmentMs, long endAdjustmentMs,
+                                                               long chainGapMs) {
         if (segments.isEmpty() || durationMs <= 0L) {
             return null;
         }
+        long effChainGap = Math.max(0L, chainGapMs);
         for (int i = 0; i < segments.size(); i++) {
             SkipSegment segment = segments.get(i);
             if (skippedSegmentStarts.contains(segment.getStartMs())) {
                 continue;
             }
             long clampedEnd = Math.min(segment.getEndMs(), durationMs);
-            if (positionMs >= segment.getStartMs() && positionMs < clampedEnd - MIN_REMAINING_TO_SKIP_MS) {
-                skippedSegmentStarts.add(segment.getStartMs());
-                long mergedEnd = clampedEnd;
-                StringBuilder summaryBuilder = new StringBuilder(segment.getSummary());
-                for (int j = i + 1; j < segments.size(); j++) {
-                    SkipSegment next = segments.get(j);
-                    if (skippedSegmentStarts.contains(next.getStartMs())) {
-                        continue;
-                    }
-                    if (next.getStartMs() > mergedEnd + ADJACENT_SEGMENT_GAP_MS) {
-                        break;
-                    }
-                    skippedSegmentStarts.add(next.getStartMs());
-                    long nextEnd = Math.min(next.getEndMs(), durationMs);
-                    if (nextEnd > mergedEnd) {
-                        mergedEnd = nextEnd;
-                    }
-                    if (!next.getSummary().isEmpty() && summaryBuilder.indexOf(next.getSummary()) < 0) {
+            long rawMergedEnd = clampedEnd;
+            List<Integer> chainedIndices = new ArrayList<>();
+            chainedIndices.add(i);
+            for (int j = i + 1; j < segments.size(); j++) {
+                SkipSegment next = segments.get(j);
+                if (skippedSegmentStarts.contains(next.getStartMs())) {
+                    continue;
+                }
+                long currentEffectiveEnd = Math.min(durationMs, Math.max(0L, rawMergedEnd + endAdjustmentMs));
+                long nextEffectiveStart = Math.max(0L, next.getStartMs() - startAdjustmentMs);
+                if (next.getStartMs() > rawMergedEnd + effChainGap && nextEffectiveStart > currentEffectiveEnd) {
+                    break;
+                }
+                chainedIndices.add(j);
+                long nextEnd = Math.min(next.getEndMs(), durationMs);
+                if (nextEnd > rawMergedEnd) {
+                    rawMergedEnd = nextEnd;
+                }
+            }
+            long adjustedStart = Math.max(0L, segment.getStartMs() - startAdjustmentMs);
+            long adjustedEnd = Math.min(durationMs, Math.max(0L, rawMergedEnd + endAdjustmentMs));
+            if (positionMs >= adjustedStart && positionMs < adjustedEnd - MIN_REMAINING_TO_SKIP_MS) {
+                StringBuilder summaryBuilder = new StringBuilder();
+                for (int idx : chainedIndices) {
+                    SkipSegment chained = segments.get(idx);
+                    skippedSegmentStarts.add(chained.getStartMs());
+                    if (!chained.getSummary().isEmpty() && summaryBuilder.indexOf(chained.getSummary()) < 0) {
                         if (summaryBuilder.length() > 0) {
                             summaryBuilder.append("; ");
                         }
-                        summaryBuilder.append(next.getSummary());
+                        summaryBuilder.append(chained.getSummary());
                     }
                 }
-                if (mergedEnd == clampedEnd) {
+                if (chainedIndices.size() == 1
+                        && adjustedStart == segment.getStartMs()
+                        && adjustedEnd == clampedEnd) {
                     return segment;
                 }
-                return new SkipSegment(segment.getStartMs(), mergedEnd,
+                return new SkipSegment(adjustedStart, adjustedEnd,
                         segment.getLabel(), summaryBuilder.toString());
             }
         }

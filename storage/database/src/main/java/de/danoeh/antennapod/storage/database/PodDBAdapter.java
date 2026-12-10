@@ -37,6 +37,7 @@ import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
+import de.danoeh.antennapod.model.feed.FeedTitleFilter;
 import de.danoeh.antennapod.model.download.DownloadResult;
 import de.danoeh.antennapod.model.feed.SortOrder;
 import de.danoeh.antennapod.storage.database.mapper.FeedItemFilterQuery;
@@ -55,7 +56,7 @@ public class PodDBAdapter {
 
     private static final String TAG = "PodDBAdapter";
     public static final String DATABASE_NAME = "Antennapod.db";
-    public static final int VERSION = 3110000;
+    public static final int VERSION = 3120000;
 
     /**
      * Maximum number of arguments for IN-operator.
@@ -116,6 +117,8 @@ public class PodDBAdapter {
     public static final String KEY_INCLUDE_FILTER = "include_filter";
     public static final String KEY_EXCLUDE_FILTER = "exclude_filter";
     public static final String KEY_MINIMAL_DURATION_FILTER = "minimal_duration_filter";
+    public static final String KEY_TITLE_FILTER_INCLUDE = "title_filter_include";
+    public static final String KEY_TITLE_FILTER_EXCLUDE = "title_filter_exclude";
     public static final String KEY_FEED_PLAYBACK_SPEED = "feed_playback_speed";
     public static final String KEY_FEED_SKIP_SILENCE = "feed_skip_silence";
     public static final String KEY_FEED_SKIP_INTRO = "feed_skip_intro";
@@ -164,6 +167,8 @@ public class PodDBAdapter {
             + KEY_INCLUDE_FILTER + " TEXT DEFAULT '',"
             + KEY_EXCLUDE_FILTER + " TEXT DEFAULT '',"
             + KEY_MINIMAL_DURATION_FILTER + " INTEGER DEFAULT -1,"
+            + KEY_TITLE_FILTER_INCLUDE + " TEXT DEFAULT '',"
+            + KEY_TITLE_FILTER_EXCLUDE + " TEXT DEFAULT '',"
             + KEY_KEEP_UPDATED + " INTEGER DEFAULT 1,"
             + KEY_IS_PAGED + " INTEGER DEFAULT 0,"
             + KEY_NEXT_PAGE_LINK + " TEXT,"
@@ -337,6 +342,8 @@ public class PodDBAdapter {
             + TABLE_NAME_FEEDS + "." + KEY_INCLUDE_FILTER + ", "
             + TABLE_NAME_FEEDS + "." + KEY_EXCLUDE_FILTER + ", "
             + TABLE_NAME_FEEDS + "." + KEY_MINIMAL_DURATION_FILTER + ", "
+            + TABLE_NAME_FEEDS + "." + KEY_TITLE_FILTER_INCLUDE + ", "
+            + TABLE_NAME_FEEDS + "." + KEY_TITLE_FILTER_EXCLUDE + ", "
             + TABLE_NAME_FEEDS + "." + KEY_FEED_PLAYBACK_SPEED + ", "
             + TABLE_NAME_FEEDS + "." + KEY_FEED_SKIP_SILENCE + ", "
             + TABLE_NAME_FEEDS + "." + KEY_FEED_TAGS + ", "
@@ -504,6 +511,8 @@ public class PodDBAdapter {
         values.put(KEY_INCLUDE_FILTER, prefs.getFilter().getIncludeFilterRaw());
         values.put(KEY_EXCLUDE_FILTER, prefs.getFilter().getExcludeFilterRaw());
         values.put(KEY_MINIMAL_DURATION_FILTER, prefs.getFilter().getMinimalDurationFilter());
+        values.put(KEY_TITLE_FILTER_INCLUDE, prefs.getTitleFilter().getIncludeFilterRaw());
+        values.put(KEY_TITLE_FILTER_EXCLUDE, prefs.getTitleFilter().getExcludeFilterRaw());
         values.put(KEY_FEED_PLAYBACK_SPEED, prefs.getFeedPlaybackSpeed());
         values.put(KEY_FEED_SKIP_SILENCE, prefs.getFeedSkipSilence().code);
         values.put(KEY_FEED_TAGS, prefs.getTagsAsString());
@@ -1010,10 +1019,23 @@ public class PodDBAdapter {
      */
     public final Cursor getItemsOfFeedCursor(final Feed feed, FeedItemFilter filter, SortOrder sortOrder,
                                              int offset, int limit) {
+        return getItemsOfFeedCursor(feed, filter, sortOrder, offset, limit, false);
+    }
+
+    public final Cursor getItemsOfFeedCursor(final Feed feed, FeedItemFilter filter, SortOrder sortOrder,
+                                             int offset, int limit, boolean applyTitleFilter) {
         String orderByQuery = FeedItemSortQuery.generateFrom(sortOrder);
         filter = new FeedItemFilter(filter, FeedItemFilter.INCLUDE_ALL_FEED_STATES);
         String filterQuery = FeedItemFilterQuery.generateFrom(filter);
         String whereClauseAnd = "".equals(filterQuery) ? "" : " AND " + filterQuery;
+        if (applyTitleFilter) {
+            FeedTitleFilter titleFilter = feed.getPreferences() != null ? feed.getPreferences().getTitleFilter() : null;
+            String titleFilterQuery = titleFilter != null
+                    ? buildSingleFeedTitleFilterSql(titleFilter) : buildTitleFilterSql(feed.getId());
+            if (!titleFilterQuery.isEmpty()) {
+                whereClauseAnd += " AND " + titleFilterQuery + " ";
+            }
+        }
         final String query = SELECT_FEED_ITEMS_AND_MEDIA
                 + " WHERE " + TABLE_NAME_FEED_ITEMS + "." + KEY_FEED + "=" + feed.getId()
                 + whereClauseAnd
@@ -1118,8 +1140,9 @@ public class PodDBAdapter {
 
     public final Cursor getEpisodesCursor(int offset, int limit, FeedItemFilter filter, SortOrder sortOrder) {
         String orderByQuery = FeedItemSortQuery.generateFrom(sortOrder);
-        String filterQuery = FeedItemFilterQuery.generateFrom(filter);
-        String whereClause = "".equals(filterQuery) ? "" : " WHERE " + filterQuery;
+        String combinedFilter = combineSqlConditions(
+                FeedItemFilterQuery.generateFrom(filter), buildTitleFilterSql(null));
+        String whereClause = combinedFilter.isEmpty() ? "" : " WHERE " + combinedFilter + " ";
         final String query = SELECT_FEED_ITEMS_AND_MEDIA + whereClause
                 + "ORDER BY " +  orderByQuery + " LIMIT " + offset + ", " + limit;
         return db.rawQuery(query, null);
@@ -1150,8 +1173,9 @@ public class PodDBAdapter {
     }
 
     public final Cursor getEpisodeCountCursor(FeedItemFilter filter) {
-        String filterQuery = FeedItemFilterQuery.generateFrom(filter);
-        String whereClause = "".equals(filterQuery) ? "" : " WHERE " + filterQuery;
+        String combinedFilter = combineSqlConditions(
+                FeedItemFilterQuery.generateFrom(filter), buildTitleFilterSql(null));
+        String whereClause = combinedFilter.isEmpty() ? "" : " WHERE " + combinedFilter;
         final String query = "SELECT count(" + TABLE_NAME_FEED_ITEMS + "." + KEY_ID + ") FROM " + TABLE_NAME_FEED_ITEMS
                 + JOIN_FEED_ITEM_AND_MEDIA + whereClause;
         return db.rawQuery(query, null);
@@ -1159,8 +1183,9 @@ public class PodDBAdapter {
 
     public final Cursor getFeedEpisodeCountCursor(long feedId, FeedItemFilter filter) {
         filter = new FeedItemFilter(filter, FeedItemFilter.INCLUDE_ALL_FEED_STATES);
-        String filterQuery = FeedItemFilterQuery.generateFrom(filter);
-        String whereAndClause = "".equals(filterQuery) ? "" : " AND " + filterQuery;
+        String combinedFilter = combineSqlConditions(
+                FeedItemFilterQuery.generateFrom(filter), buildTitleFilterSql(feedId));
+        String whereAndClause = combinedFilter.isEmpty() ? "" : " AND " + combinedFilter;
         final String query = "SELECT count(" + TABLE_NAME_FEED_ITEMS + "." + KEY_ID + ") FROM " + TABLE_NAME_FEED_ITEMS
                 + JOIN_FEED_ITEM_AND_MEDIA
                 + " WHERE " + TABLE_NAME_FEED_ITEMS + "." + KEY_FEED + "=" + feedId + whereAndClause;
@@ -1169,6 +1194,8 @@ public class PodDBAdapter {
 
     public Cursor getRandomEpisodesCursor(int limit, int seed) {
         long oneHourAgo = System.currentTimeMillis() - 1000L * 3600L;
+        String titleFilterQuery = buildTitleFilterSql(null);
+        String titleFilterAnd = titleFilterQuery.isEmpty() ? "" : " AND " + titleFilterQuery;
         final String allItems = SELECT_FEED_ITEMS_AND_MEDIA
                 + " WHERE (" + KEY_READ + " = " + FeedItem.NEW + " OR " + KEY_READ + " = " + FeedItem.UNPLAYED + ") "
                     // Only from the last two years. Older episodes often contain broken covers and stuff like that
@@ -1176,7 +1203,8 @@ public class PodDBAdapter {
                     // Hide episodes that have been played but not completed
                     + " AND (" + KEY_LAST_PLAYED_TIME_STATISTICS + " == 0"
                         + " OR " + KEY_LAST_PLAYED_TIME_STATISTICS + " > " + oneHourAgo + ")"
-                    + " AND " + SELECT_WHERE_FEED_IS_SUBSCRIBED;
+                    + " AND " + SELECT_WHERE_FEED_IS_SUBSCRIBED
+                    + titleFilterAnd;
         final String query = "SELECT MAX(" + randomEpisodeNumber(seed) + "), * FROM (" + allItems + ")"
                 + " GROUP BY " + KEY_FEED
                 + " ORDER BY " + randomEpisodeNumber(seed * 3) + " DESC LIMIT " + limit;
@@ -1381,12 +1409,14 @@ public class PodDBAdapter {
             limitFeeds = SELECT_WHERE_FEED_IS_SUBSCRIBED + " AND ";
         }
 
+        String titleFilterQuery = buildTitleFilterSql(feedIds.length == 1 ? feedIds[0] : null);
+        String titleFilterAnd = titleFilterQuery.isEmpty() ? "" : " AND " + titleFilterQuery + " ";
         final String query = "SELECT " + KEY_FEED + ", COUNT(" + TABLE_NAME_FEED_ITEMS + "." + KEY_ID + ") AS count "
                 + " FROM " + TABLE_NAME_FEED_ITEMS
                 + " LEFT JOIN " + TABLE_NAME_FEED_MEDIA + " ON "
                 + TABLE_NAME_FEED_ITEMS + "." + KEY_ID + "=" + TABLE_NAME_FEED_MEDIA + "." + KEY_FEEDITEM
                 + " WHERE " + limitFeeds + " "
-                + whereRead + " GROUP BY " + KEY_FEED;
+                + whereRead + titleFilterAnd + " GROUP BY " + KEY_FEED;
 
         Map<Long, Integer> result = new HashMap<>();
         try (Cursor c = db.rawQuery(query, null)) {
@@ -1466,7 +1496,9 @@ public class PodDBAdapter {
         FeedItemFilter effectiveFilter = feedID != 0
                 ? new FeedItemFilter(filter, FeedItemFilter.INCLUDE_ALL_FEED_STATES)
                 : filter;
-        String filterQuery = FeedItemFilterQuery.generateFrom(effectiveFilter);
+        String filterQuery = combineSqlConditions(
+                FeedItemFilterQuery.generateFrom(effectiveFilter),
+                buildTitleFilterSql(feedID != 0 ? feedID : null));
         if (!filterQuery.isEmpty()) {
             queryStart += " AND " + filterQuery;
         }
@@ -1542,6 +1574,76 @@ public class PodDBAdapter {
             itemIds.append(item.getId());
         }
         return itemIds.toString();
+    }
+
+    private static String combineSqlConditions(@NonNull String first, @NonNull String second) {
+        if (first.isEmpty()) {
+            return second;
+        }
+        if (second.isEmpty()) {
+            return first;
+        }
+        return "(" + first + " AND " + second + ")";
+    }
+
+    private String buildSingleFeedTitleFilterSql(@NonNull FeedTitleFilter titleFilter) {
+        if (titleFilter.isEmpty()) {
+            return "";
+        }
+        String titleExpr = "LOWER(COALESCE(" + TABLE_NAME_FEED_ITEMS + "." + KEY_TITLE + ", ''))";
+        List<String> parts = new ArrayList<>();
+        for (String term : titleFilter.getExcludeTerms()) {
+            String escaped = DatabaseUtils.sqlEscapeString(term.toLowerCase(Locale.getDefault()));
+            parts.add("INSTR(" + titleExpr + ", " + escaped + ") = 0");
+        }
+        List<String> includeTerms = titleFilter.getIncludeTerms();
+        if (!includeTerms.isEmpty()) {
+            List<String> includeParts = new ArrayList<>();
+            for (String term : includeTerms) {
+                String escaped = DatabaseUtils.sqlEscapeString(term.toLowerCase(Locale.getDefault()));
+                includeParts.add("INSTR(" + titleExpr + ", " + escaped + ") > 0");
+            }
+            parts.add("(" + TextUtils.join(" OR ", includeParts) + ")");
+        }
+        if (parts.isEmpty()) {
+            return "";
+        }
+        return "(" + TextUtils.join(" AND ", parts) + ")";
+    }
+
+    private String buildTitleFilterSql(@Nullable Long feedId) {
+        if (feedId != null) {
+            String query = "SELECT " + KEY_TITLE_FILTER_INCLUDE + ", " + KEY_TITLE_FILTER_EXCLUDE
+                    + " FROM " + TABLE_NAME_FEEDS
+                    + " WHERE " + KEY_ID + "=" + feedId;
+            try (Cursor c = db.rawQuery(query, null)) {
+                if (c.moveToFirst()) {
+                    FeedTitleFilter filter = new FeedTitleFilter(c.getString(0), c.getString(1));
+                    return buildSingleFeedTitleFilterSql(filter);
+                }
+            }
+            return "";
+        }
+        String query = "SELECT " + KEY_ID + ", " + KEY_TITLE_FILTER_INCLUDE + ", " + KEY_TITLE_FILTER_EXCLUDE
+                + " FROM " + TABLE_NAME_FEEDS
+                + " WHERE COALESCE(" + KEY_TITLE_FILTER_INCLUDE + ", '') != ''"
+                + " OR COALESCE(" + KEY_TITLE_FILTER_EXCLUDE + ", '') != ''";
+        List<String> feedConditions = new ArrayList<>();
+        try (Cursor c = db.rawQuery(query, null)) {
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                FeedTitleFilter filter = new FeedTitleFilter(c.getString(1), c.getString(2));
+                String singleCond = buildSingleFeedTitleFilterSql(filter);
+                if (!singleCond.isEmpty()) {
+                    feedConditions.add("(" + TABLE_NAME_FEED_ITEMS + "." + KEY_FEED + " != " + id
+                            + " OR " + singleCond + ")");
+                }
+            }
+        }
+        if (feedConditions.isEmpty()) {
+            return "";
+        }
+        return "(" + TextUtils.join(" AND ", feedConditions) + ")";
     }
 
     /**

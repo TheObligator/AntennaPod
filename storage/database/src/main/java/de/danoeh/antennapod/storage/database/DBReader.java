@@ -128,12 +128,18 @@ public final class DBReader {
      */
     public static synchronized List<FeedItem> getFeedItemList(final Feed feed,
                                              final FeedItemFilter filter, SortOrder sortOrder, int offset, int limit) {
+        return getFeedItemList(feed, filter, sortOrder, offset, limit, false);
+    }
+
+    private static synchronized List<FeedItem> getFeedItemList(final Feed feed,
+                                             final FeedItemFilter filter, SortOrder sortOrder,
+                                             int offset, int limit, boolean applyTitleFilter) {
         Log.d(TAG, "getFeedItemList() called with: " + "feed = [" + feed + "]");
 
         PodDBAdapter adapter = PodDBAdapter.getInstance();
         adapter.open();
         try (FeedItemCursor cursor = new FeedItemCursor(adapter.getItemsOfFeedCursor(
-                feed, filter, sortOrder, offset, limit))) {
+                feed, filter, sortOrder, offset, limit, applyTitleFilter))) {
             List<FeedItem> items = extractItemlistFromCursor(cursor);
             feed.setItems(items);
             for (FeedItem item : items) {
@@ -364,7 +370,7 @@ public final class DBReader {
                 FeedItemFilter filter = (filtered && feed.getItemFilter() != null)
                         ? feed.getItemFilter() : FeedItemFilter.unfiltered();
                 filter = new FeedItemFilter(filter, FeedItemFilter.INCLUDE_ALL_FEED_STATES);
-                List<FeedItem> items = getFeedItemList(feed, filter, feed.getSortOrder(), offset, limit);
+                List<FeedItem> items = getFeedItemList(feed, filter, feed.getSortOrder(), offset, limit, filtered);
                 for (FeedItem item : items) {
                     item.setFeed(feed);
                 }

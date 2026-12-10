@@ -37,6 +37,9 @@ public class AiSkipControllerTest {
     public void setUp() {
         UserPreferences.init(RuntimeEnvironment.getApplication());
         UserPreferences.setAiSkipEnabled(true);
+        UserPreferences.setAiSkipStartAdjustmentMs(0);
+        UserPreferences.setAiSkipEndAdjustmentMs(0);
+        UserPreferences.setAiSkipChainGapMs(UserPreferences.DEFAULT_AI_SKIP_CHAIN_GAP_MS);
     }
 
     @Test
@@ -235,5 +238,98 @@ public class AiSkipControllerTest {
             }
         }
         assertTrue(hasSignal);
+    }
+
+    @Test
+    public void testExtendSkipSegmentStartAndEndInMs() {
+        UserPreferences.setAiSkipStartAdjustmentMs(1500);
+        UserPreferences.setAiSkipEndAdjustmentMs(2500);
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(61L, Collections.singletonList(
+                new SkipSegment(10000L, 40000L, "sponsor", "Acme")
+        ));
+
+        assertNull(controller.findSegmentToSkip(8000L, 300000L));
+
+        SkipSegment skipped = controller.findSegmentToSkip(8500L, 300000L);
+        assertNotNull(skipped);
+        assertEquals(8500L, skipped.getStartMs());
+        assertEquals(42500L, skipped.getEndMs());
+    }
+
+    @Test
+    public void testReduceSkipSegmentStartAndEndInMs() {
+        UserPreferences.setAiSkipStartAdjustmentMs(-2000);
+        UserPreferences.setAiSkipEndAdjustmentMs(-3000);
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(62L, Collections.singletonList(
+                new SkipSegment(10000L, 40000L, "sponsor", "Acme")
+        ));
+
+        assertNull(controller.findSegmentToSkip(11500L, 300000L));
+
+        SkipSegment skipped = controller.findSegmentToSkip(12000L, 300000L);
+        assertNotNull(skipped);
+        assertEquals(12000L, skipped.getStartMs());
+        assertEquals(37000L, skipped.getEndMs());
+    }
+
+    @Test
+    public void testOverReducedSkipSegmentIsNotSkipped() {
+        UserPreferences.setAiSkipStartAdjustmentMs(-5000);
+        UserPreferences.setAiSkipEndAdjustmentMs(-5000);
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(63L, Collections.singletonList(
+                new SkipSegment(10000L, 18000L, "ad", "Short")
+        ));
+
+        assertNull(controller.findSegmentToSkip(12000L, 300000L));
+        assertNull(controller.findSegmentToSkip(15000L, 300000L));
+    }
+
+    @Test
+    public void testCustomChainGapBetweenMultipleAds() {
+        AiSkipController smallerGapController = new AiSkipController();
+        smallerGapController.setSegments(64L, Arrays.asList(
+                new SkipSegment(10000L, 30000L, "sponsor", "Ad 1"),
+                new SkipSegment(34000L, 60000L, "ad", "Ad 2")
+        ));
+        UserPreferences.setAiSkipChainGapMs(2000);
+        SkipSegment first = smallerGapController.findSegmentToSkip(11000L, 300000L);
+        assertNotNull(first);
+        assertEquals(30000L, first.getEndMs());
+
+        SkipSegment second = smallerGapController.findSegmentToSkip(35000L, 300000L);
+        assertNotNull(second);
+        assertEquals(60000L, second.getEndMs());
+
+        AiSkipController largerGapController = new AiSkipController();
+        largerGapController.setSegments(65L, Arrays.asList(
+                new SkipSegment(10000L, 30000L, "sponsor", "Ad 1"),
+                new SkipSegment(42000L, 60000L, "ad", "Ad 2")
+        ));
+        UserPreferences.setAiSkipChainGapMs(15000);
+        SkipSegment chained = largerGapController.findSegmentToSkip(11000L, 300000L);
+        assertNotNull(chained);
+        assertEquals(60000L, chained.getEndMs());
+        assertTrue(chained.getSummary().contains("Ad 1"));
+        assertTrue(chained.getSummary().contains("Ad 2"));
+    }
+
+    @Test
+    public void testSkipSegmentAdjustList() {
+        List<SkipSegment> raw = Arrays.asList(
+                new SkipSegment(10000L, 20000L, "ad", "One"),
+                new SkipSegment(50000L, 54000L, "ad", "Two")
+        );
+        List<SkipSegment> extended = SkipSegment.adjustList(raw, 1000L, 2000L, 100000L);
+        assertEquals(2, extended.size());
+        assertEquals(9000L, extended.get(0).getStartMs());
+        assertEquals(22000L, extended.get(0).getEndMs());
+
+        List<SkipSegment> reduced = SkipSegment.adjustList(raw, -2500L, -2500L, 100000L);
+        assertEquals(1, reduced.size());
+        assertEquals(12500L, reduced.get(0).getStartMs());
+        assertEquals(17500L, reduced.get(0).getEndMs());
     }
 }

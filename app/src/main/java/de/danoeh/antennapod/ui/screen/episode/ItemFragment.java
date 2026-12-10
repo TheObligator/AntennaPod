@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.TextView;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
@@ -398,7 +399,8 @@ public class ItemFragment extends Fragment {
             }
             if (!skipSegments.isEmpty() && media.getDuration() > 0) {
                 viewBinding.skipTimeline.setVisibility(View.VISIBLE);
-                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+                viewBinding.skipTimeline.setTimeline(getAdjustedSkipSegments(media.getDuration()),
+                        media.getPosition(), media.getDuration());
             } else {
                 viewBinding.skipTimeline.setVisibility(View.GONE);
             }
@@ -421,7 +423,8 @@ public class ItemFragment extends Fragment {
             }
             if (!skipSegments.isEmpty() && media.getDuration() > 0) {
                 viewBinding.skipTimeline.setVisibility(View.VISIBLE);
-                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+                viewBinding.skipTimeline.setTimeline(getAdjustedSkipSegments(media.getDuration()),
+                        media.getPosition(), media.getDuration());
             } else {
                 viewBinding.skipTimeline.setVisibility(View.GONE);
             }
@@ -442,7 +445,8 @@ public class ItemFragment extends Fragment {
                     R.plurals.ai_skip_ads_skipped_count, count, count));
             if (media.getDuration() > 0) {
                 viewBinding.skipTimeline.setVisibility(View.VISIBLE);
-                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+                viewBinding.skipTimeline.setTimeline(getAdjustedSkipSegments(media.getDuration()),
+                        media.getPosition(), media.getDuration());
             } else {
                 viewBinding.skipTimeline.setVisibility(View.GONE);
             }
@@ -454,6 +458,14 @@ public class ItemFragment extends Fragment {
             viewBinding.skipTimelineContainer.setVisibility(View.GONE);
             viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
         }
+    }
+
+    @NonNull
+    private List<SkipSegment> getAdjustedSkipSegments(long durationMs) {
+        return SkipSegment.adjustList(skipSegments,
+                UserPreferences.getAiSkipStartAdjustmentMs(),
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                durationMs);
     }
 
     @Override
