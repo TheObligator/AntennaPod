@@ -92,7 +92,7 @@ public class MediaDownloadedHandler implements Runnable {
 
         try {
             DBWriter.setFeedMedia(media).get();
-            SkipAnalysisWorker.enqueueIfEnabled(context, media.getId());
+            SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(context);
 
             // we've received the media, we don't want to autodownload it again
             if (item != null) {

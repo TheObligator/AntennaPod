@@ -102,7 +102,7 @@ def sanitize_skips(raw_skips: List[Dict[str, Any]], duration_ms: int, min_durati
     parsed.sort(key=lambda s: s.start_ms)
     merged: List[SkipSegment] = []
     for seg in parsed:
-        if merged and seg.start_ms <= merged[-1].end_ms + 2000:
+        if merged and seg.start_ms <= merged[-1].end_ms + 5000:
             prev = merged[-1]
             combined_summary = prev.summary
             if seg.summary and seg.summary not in prev.summary:

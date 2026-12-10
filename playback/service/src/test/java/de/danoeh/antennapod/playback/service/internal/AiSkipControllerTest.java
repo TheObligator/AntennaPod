@@ -196,4 +196,44 @@ public class AiSkipControllerTest {
         assertNull(SkipSegmentStorage.readPendingJob(media));
         assertFalse(jobFile.exists());
     }
+
+    @Test
+    public void testChainsBackToBackAdsInOneMove() {
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(55L, Arrays.asList(
+                new SkipSegment(62000L, 90000L, "promo", "Show C"),
+                new SkipSegment(10000L, 30000L, "sponsor", "Acme"),
+                new SkipSegment(34000L, 60000L, "ad", "Beta"),
+                new SkipSegment(200000L, 230000L, "ad", "Later")
+        ));
+
+        SkipSegment combined = controller.findSegmentToSkip(11000L, 300000L);
+        assertNotNull(combined);
+        assertEquals(10000L, combined.getStartMs());
+        assertEquals(90000L, combined.getEndMs());
+        assertTrue(combined.getSummary().contains("Acme"));
+        assertTrue(combined.getSummary().contains("Beta"));
+        assertTrue(combined.getSummary().contains("Show C"));
+
+        assertNull(controller.findSegmentToSkip(35000L, 300000L));
+        assertNull(controller.findSegmentToSkip(65000L, 300000L));
+
+        SkipSegment later = controller.findSegmentToSkip(205000L, 300000L);
+        assertNotNull(later);
+        assertEquals(230000L, later.getEndMs());
+    }
+
+    @Test
+    public void testSkipSoundChimeBufferIsGenerated() {
+        short[] pcm = SkipSoundPlayer.getOrCreateChimePcm();
+        assertTrue(pcm.length > 1000);
+        boolean hasSignal = false;
+        for (short sample : pcm) {
+            if (sample != 0) {
+                hasSignal = true;
+                break;
+            }
+        }
+        assertTrue(hasSignal);
+    }
 }
