@@ -19,77 +19,62 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5
 
-  static-analysis:
-    name: "Static Code Analysis"
-    runs-on: ubuntu-latest
+  checks:
+    name: "Checks & Unit Tests"
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "antennapod"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          clean: ${{ runner.os != 'macOS' }}
       - name: Set up JDK 21
+        if: runner.os != 'macOS'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Cache Gradle
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('**/*.gradle*') }}-${{ hashFiles('**/gradle/wrapper/gradle-wrapper.properties') }}
-      - name: Configure parallel build
-        run: echo "org.gradle.parallel=true" >> local.properties
+      - name: Set up Gradle
+        if: runner.os != 'macOS'
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - name: Plan affected checks
+        id: plan
+        run: |
+          BASE_ARG=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            BASE_ARG="origin/${{ github.base_ref }}"
+          fi
+          python3 .github/workflows/affectedTasks.py --base "$BASE_ARG" --mode summary
+          TASKS="$(python3 .github/workflows/affectedTasks.py --base "$BASE_ARG" --mode tasks)"
+          echo "tasks=${TASKS}" >> "$GITHUB_OUTPUT"
+          python3 .github/workflows/affectedTasks.py --base "$BASE_ARG" --mode layouts > "${RUNNER_TEMP}/layouts.txt"
       - name: XML code style
         run: |
-          curl -s -L https://github.com/ByteHamster/android-xml-formatter/releases/download/1.1.0/android-xml-formatter.jar > android-xml-formatter.jar
-          find . -wholename "*/res/layout/*.xml" | xargs java -jar android-xml-formatter.jar
-          test $(git diff | wc -l) -eq 0 || (echo -e "\n\n===== Found XML code style violations! See output below how to fix them. =====\n\n" && git --no-pager diff --color=always && false)
-      - name: Checkstyle, Lint, SpotBugs
-        run: ./gradlew checkstyle lint
+          if [ -s "${RUNNER_TEMP}/layouts.txt" ]; then
+            FORMATTER_JAR="${HOME}/.cache/antennapod/android-xml-formatter-1.1.0.jar"
+            if [ ! -f "$FORMATTER_JAR" ]; then
+              mkdir -p "$(dirname "$FORMATTER_JAR")"
+              curl -s -L https://github.com/ByteHamster/android-xml-formatter/releases/download/1.1.0/android-xml-formatter.jar -o "$FORMATTER_JAR"
+            fi
+            xargs java -jar "$FORMATTER_JAR" < "${RUNNER_TEMP}/layouts.txt"
+            test $(git diff | wc -l) -eq 0 || (echo -e "\n\n===== Found XML code style violations! See output below how to fix them. =====\n\n" && git --no-pager diff --color=always && false)
+          fi
+      - name: Checkstyle, Lint, SpotBugs & Unit Tests
+        if: steps.plan.outputs.tasks != ''
+        run: ./gradlew ${{ steps.plan.outputs.tasks }}
       - name: Generate readable error messages for GitHub
         if: failure()
         run: |
-          python .github/workflows/errorPrinter.py
+          python3 .github/workflows/errorPrinter.py
           git diff --name-only | xargs -I '{}' echo "::error file={},line=1,endLine=1,title=XML Format::Run android-xml-formatter.jar on this file or view CI output to see how it should be formatted."
           false
-
-  unit-test:
-    name: "Unit Test: PlayDebug"
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Cache Gradle
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('**/*.gradle*') }}-${{ hashFiles('**/gradle/wrapper/gradle-wrapper.properties') }}
-      - name: Configure parallel build
-        run: echo "org.gradle.parallel=true" >> local.properties
-      - name: Build
-        run: ./gradlew assemblePlayDebug
-      - name: Test
-        run: ./gradlew testPlayDebugUnitTest testDebugUnitTest
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: app-play-debug.apk
-          path: app/build/outputs/apk/play/debug/app-play-debug.apk
 
   ci-summary:
     name: "CI Summary"
     needs:
       - wrapper-validation
-      - static-analysis
-      - unit-test
+      - checks
     runs-on: ubuntu-latest
     steps:
       - run: echo "All checks passed"

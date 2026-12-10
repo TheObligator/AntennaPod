@@ -80,6 +80,7 @@ dependencies {
 }
 
 tasks.withType(Test).configureEach {
+    maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
     testLogging {
         exceptionFormat "full"
         events "skipped", "passed", "failed"
