@@ -62,7 +62,12 @@ jobs:
           fi
       - name: Checkstyle, Lint, SpotBugs & Unit Tests
         if: steps.plan.outputs.tasks != ''
-        run: ./gradlew ${{ steps.plan.outputs.tasks }}
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            RUNNER_TRACKING_ID="" ./gradlew ${{ steps.plan.outputs.tasks }}
+          else
+            ./gradlew ${{ steps.plan.outputs.tasks }}
+          fi
       - name: Generate readable error messages for GitHub
         if: failure()
         run: |
