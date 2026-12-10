@@ -205,12 +205,12 @@
 
                 <ProgressBar
                     android:id="@+id/progressSkipStatus"
-                    style="?android:attr/progressBarStyleSmall"
                     android:layout_width="14dp"
                     android:layout_height="14dp"
                     android:layout_marginEnd="6dp"
                     android:indeterminate="true"
-                    android:visibility="gone" />
+                    android:visibility="gone"
+                    style="?android:attr/progressBarStyleSmall" />
 
                 <ImageView
                     android:id="@+id/ivSkipStatus"
