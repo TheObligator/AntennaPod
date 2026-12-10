@@ -153,10 +153,11 @@ public abstract class FeedDatabaseWriter {
                     }
                     savedFeedDuplicateGuesser.add(item);
 
-                    boolean shouldPerformNewEpisodesAction = item.getPubDate() == null
+                    boolean shouldPerformNewEpisodesAction = (item.getPubDate() == null
                             || priorMostRecentDate == null
                             || priorMostRecentDate.before(item.getPubDate())
-                            || priorMostRecentDate.equals(item.getPubDate());
+                            || priorMostRecentDate.equals(item.getPubDate()))
+                            && savedFeed.getPreferences().getTitleFilter().matches(item);
                     if (savedFeed.getState() == Feed.STATE_SUBSCRIBED && shouldPerformNewEpisodesAction) {
                         FeedPreferences.NewEpisodesAction action = savedFeed.getPreferences().getNewEpisodesAction();
                         if (action == FeedPreferences.NewEpisodesAction.GLOBAL) {

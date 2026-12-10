@@ -98,6 +98,10 @@ public abstract class UserPreferences {
     public static final String PREF_AI_SKIP_SERVER_TOKEN = "prefAiSkipServerToken";
     public static final String PREF_AI_SKIP_WIFI_ONLY = "prefAiSkipWifiOnly";
     public static final String PREF_AI_SKIP_SAVE_TRANSCRIPT = "prefAiSkipSaveTranscript";
+    public static final String PREF_AI_SKIP_START_ADJUSTMENT_MS = "prefAiSkipStartAdjustmentMs";
+    public static final String PREF_AI_SKIP_END_ADJUSTMENT_MS = "prefAiSkipEndAdjustmentMs";
+    public static final String PREF_AI_SKIP_CHAIN_GAP_MS = "prefAiSkipChainGapMs";
+    public static final int DEFAULT_AI_SKIP_CHAIN_GAP_MS = 5000;
 
     // Network
     private static final String PREF_ENQUEUE_DOWNLOADED = "prefEnqueueDownloaded";
@@ -957,5 +961,29 @@ public abstract class UserPreferences {
 
     public static void setAiSkipSaveTranscript(boolean saveTranscript) {
         prefs.edit().putBoolean(PREF_AI_SKIP_SAVE_TRANSCRIPT, saveTranscript).apply();
+    }
+
+    public static int getAiSkipStartAdjustmentMs() {
+        return prefs.getInt(PREF_AI_SKIP_START_ADJUSTMENT_MS, 0);
+    }
+
+    public static void setAiSkipStartAdjustmentMs(int adjustmentMs) {
+        prefs.edit().putInt(PREF_AI_SKIP_START_ADJUSTMENT_MS, adjustmentMs).apply();
+    }
+
+    public static int getAiSkipEndAdjustmentMs() {
+        return prefs.getInt(PREF_AI_SKIP_END_ADJUSTMENT_MS, 0);
+    }
+
+    public static void setAiSkipEndAdjustmentMs(int adjustmentMs) {
+        prefs.edit().putInt(PREF_AI_SKIP_END_ADJUSTMENT_MS, adjustmentMs).apply();
+    }
+
+    public static int getAiSkipChainGapMs() {
+        return Math.max(0, prefs.getInt(PREF_AI_SKIP_CHAIN_GAP_MS, DEFAULT_AI_SKIP_CHAIN_GAP_MS));
+    }
+
+    public static void setAiSkipChainGapMs(int gapMs) {
+        prefs.edit().putInt(PREF_AI_SKIP_CHAIN_GAP_MS, Math.max(0, gapMs)).apply();
     }
 }

@@ -1,6 +1,11 @@
 package de.danoeh.antennapod.model.feed;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 public class SkipSegment {
     private final long startMs;
@@ -41,5 +46,40 @@ public class SkipSegment {
 
     public boolean contains(long positionMs) {
         return positionMs >= startMs && positionMs < endMs;
+    }
+
+    @Nullable
+    public SkipSegment adjusted(long startAdjustmentMs, long endAdjustmentMs, long durationMs) {
+        long adjustedStart = Math.max(0L, startMs - startAdjustmentMs);
+        long adjustedEnd = Math.max(0L, endMs + endAdjustmentMs);
+        if (durationMs > 0L) {
+            adjustedEnd = Math.min(durationMs, adjustedEnd);
+        }
+        if (adjustedEnd <= adjustedStart) {
+            return null;
+        }
+        if (adjustedStart == startMs && adjustedEnd == endMs) {
+            return this;
+        }
+        return new SkipSegment(adjustedStart, adjustedEnd, label, summary);
+    }
+
+    @NonNull
+    public static List<SkipSegment> adjustList(@Nullable List<SkipSegment> segments,
+                                               long startAdjustmentMs, long endAdjustmentMs, long durationMs) {
+        if (segments == null || segments.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (startAdjustmentMs == 0L && endAdjustmentMs == 0L && durationMs <= 0L) {
+            return segments;
+        }
+        List<SkipSegment> result = new ArrayList<>(segments.size());
+        for (SkipSegment segment : segments) {
+            SkipSegment adjusted = segment.adjusted(startAdjustmentMs, endAdjustmentMs, durationMs);
+            if (adjusted != null) {
+                result.add(adjusted);
+            }
+        }
+        return result;
     }
 }

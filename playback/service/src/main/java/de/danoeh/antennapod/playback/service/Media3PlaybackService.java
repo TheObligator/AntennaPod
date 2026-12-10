@@ -518,10 +518,10 @@ public class Media3PlaybackService extends MediaLibraryService {
             positionObserverDisposable.dispose();
         }
 
-        positionObserverDisposable = Observable.interval(1, TimeUnit.SECONDS)
+        positionObserverDisposable = Observable.interval(250, TimeUnit.MILLISECONDS)
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
-                        ignored -> {
+                        tick -> {
                             if (currentPlayable == null || player == null) {
                                 return;
                             }
@@ -529,19 +529,26 @@ public class Media3PlaybackService extends MediaLibraryService {
                             long duration = player.getDuration();
                             float speed = player.getPlaybackParameters().speed;
                             if (duration > 0) {
-                                EventBus.getDefault().post(
-                                        new PlaybackPositionEvent((int) position, (int) duration));
-                                WidgetUpdater.WidgetState widgetState = new WidgetUpdater.WidgetState(currentPlayable,
-                                        Util.shouldShowPlayButton(player) ? PlayerStatus.PAUSED : PlayerStatus.PLAYING,
-                                        (int) position, (int) duration, speed);
-                                Schedulers.io().scheduleDirect(() ->
-                                        WidgetUpdater.updateWidget(this, widgetState));
-                                long currentTime = System.currentTimeMillis();
-                                if (currentTime - lastPositionSaveTime >= POSITION_SAVE_INTERVAL_MS) {
-                                    saveCurrentPosition();
-                                    lastPositionSaveTime = currentTime;
+                                boolean isFullSecondTick = tick % 4 == 0;
+                                if (isFullSecondTick) {
+                                    EventBus.getDefault().post(
+                                            new PlaybackPositionEvent((int) position, (int) duration));
+                                    WidgetUpdater.WidgetState widgetState = new WidgetUpdater.WidgetState(
+                                            currentPlayable,
+                                            Util.shouldShowPlayButton(player)
+                                                    ? PlayerStatus.PAUSED : PlayerStatus.PLAYING,
+                                            (int) position, (int) duration, speed);
+                                    Schedulers.io().scheduleDirect(() ->
+                                            WidgetUpdater.updateWidget(this, widgetState));
+                                    long currentTime = System.currentTimeMillis();
+                                    if (currentTime - lastPositionSaveTime >= POSITION_SAVE_INTERVAL_MS) {
+                                        saveCurrentPosition();
+                                        lastPositionSaveTime = currentTime;
+                                    }
                                 }
-                                if (SkipUtils.skipEndingIfNecessary(this, currentPlayable, position, duration, speed)) {
+                                if (isFullSecondTick
+                                        && SkipUtils.skipEndingIfNecessary(
+                                                this, currentPlayable, position, duration, speed)) {
                                     player.seekTo(player.getDuration());
                                 } else {
                                     SkipSegment skipSegment = aiSkipController.findSegmentToSkip(position, duration);

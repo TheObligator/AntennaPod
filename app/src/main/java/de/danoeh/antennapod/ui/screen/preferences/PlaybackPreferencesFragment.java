@@ -12,6 +12,7 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.screen.AnimatedPreferenceFragment;
+import de.danoeh.antennapod.ui.preferences.screen.SkipAdjustmentDialog;
 import de.danoeh.antennapod.ui.preferences.screen.SkipServerDialog;
 import de.danoeh.antennapod.ui.screen.feed.preferences.SkipPreferenceDialog;
 import de.danoeh.antennapod.ui.screen.playback.VariableSpeedDialog;
@@ -23,6 +24,7 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
     private static final String PREF_PLAYBACK_REWIND_DELTA_LAUNCHER = "prefPlaybackRewindDeltaLauncher";
     private static final String PREF_PLAYBACK_FAST_FORWARD_DELTA_LAUNCHER = "prefPlaybackFastForwardDeltaLauncher";
     private static final String PREF_AI_SKIP_SERVER_LAUNCHER = "prefAiSkipServerLauncher";
+    private static final String PREF_AI_SKIP_ADJUSTMENT_LAUNCHER = "prefAiSkipAdjustmentLauncher";
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -74,22 +76,42 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
             });
         }
         Preference serverPref = findPreference(PREF_AI_SKIP_SERVER_LAUNCHER);
-        if (serverPref == null) {
-            return;
+        if (serverPref != null) {
+            updateAiSkipServerSummary(serverPref);
+            serverPref.setOnPreferenceClickListener(preference -> {
+                new SkipServerDialog(requireContext(), () -> {
+                    updateAiSkipServerSummary(serverPref);
+                    SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(requireContext());
+                }).show();
+                return true;
+            });
         }
-        updateAiSkipServerSummary(serverPref);
-        serverPref.setOnPreferenceClickListener(preference -> {
-            new SkipServerDialog(requireContext(), () -> {
-                updateAiSkipServerSummary(serverPref);
-                SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(requireContext());
-            }).show();
-            return true;
-        });
+        Preference adjustmentPref = findPreference(PREF_AI_SKIP_ADJUSTMENT_LAUNCHER);
+        if (adjustmentPref != null) {
+            updateAiSkipAdjustmentSummary(adjustmentPref);
+            adjustmentPref.setOnPreferenceClickListener(preference -> {
+                new SkipAdjustmentDialog(requireContext(),
+                        () -> updateAiSkipAdjustmentSummary(adjustmentPref)).show();
+                return true;
+            });
+        }
     }
 
     private void updateAiSkipServerSummary(Preference serverPref) {
         String url = UserPreferences.getAiSkipServerUrl();
         serverPref.setSummary(url.isEmpty() ? getString(R.string.pref_ai_skip_server_sum_not_configured) : url);
+    }
+
+    private void updateAiSkipAdjustmentSummary(Preference adjustmentPref) {
+        int startMs = UserPreferences.getAiSkipStartAdjustmentMs();
+        int endMs = UserPreferences.getAiSkipEndAdjustmentMs();
+        int chainGapMs = UserPreferences.getAiSkipChainGapMs();
+        adjustmentPref.setSummary(getString(R.string.pref_ai_skip_adjustment_summary,
+                formatSignedMs(startMs), formatSignedMs(endMs), chainGapMs));
+    }
+
+    private static String formatSignedMs(int value) {
+        return value > 0 ? "+" + value : String.valueOf(value);
     }
 
     private void buildEnqueueLocationPreference() {

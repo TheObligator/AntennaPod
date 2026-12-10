@@ -218,7 +218,7 @@ public class AudioPlayerFragment extends Fragment implements
             skipStatusLayout.setVisibility(View.GONE);
             return;
         }
-        sbPosition.setSkipSegments(currentSkipSegments, currentMedia.getDuration());
+        sbPosition.setSkipSegments(getAdjustedSkipSegments(currentMedia.getDuration()), currentMedia.getDuration());
         if (currentSkipStatus.isInProgress()) {
             progressSkipStatus.setVisibility(View.VISIBLE);
             ivSkipStatus.setVisibility(View.GONE);
@@ -511,7 +511,7 @@ public class AudioPlayerFragment extends Fragment implements
         if (currentMedia != null) {
             if (currentMedia.getDuration() <= 0 && event.getDuration() > 0) {
                 currentMedia.setDuration(event.getDuration());
-                sbPosition.setSkipSegments(currentSkipSegments, event.getDuration());
+                sbPosition.setSkipSegments(getAdjustedSkipSegments(event.getDuration()), event.getDuration());
             }
             currentChapterIndex = Chapter.getAfterPosition(currentMedia.getChapters(), convertedPosition);
         }
@@ -591,9 +591,18 @@ public class AudioPlayerFragment extends Fragment implements
         }
     }
 
+    @NonNull
+    private List<SkipSegment> getAdjustedSkipSegments(long durationMs) {
+        return SkipSegment.adjustList(currentSkipSegments,
+                UserPreferences.getAiSkipStartAdjustmentMs(),
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                durationMs);
+    }
+
     @Nullable
     private SkipSegment findSkipSegmentAt(long positionMs) {
-        for (SkipSegment segment : currentSkipSegments) {
+        long durationMs = currentMedia != null ? currentMedia.getDuration() : 0L;
+        for (SkipSegment segment : getAdjustedSkipSegments(durationMs)) {
             if (segment.contains(positionMs)) {
                 return segment;
             }

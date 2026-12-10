@@ -36,8 +36,8 @@ import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.model.download.DownloadResult;
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.model.feed.FeedItem;
-import de.danoeh.antennapod.model.feed.FeedItemFilter;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.FeedTitleFilter;
 import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
@@ -61,6 +61,7 @@ import de.danoeh.antennapod.ui.screen.download.DownloadLogDetailsDialog;
 import de.danoeh.antennapod.ui.screen.download.DownloadLogFragment;
 import de.danoeh.antennapod.ui.screen.episode.ItemPagerFragment;
 import de.danoeh.antennapod.ui.screen.feed.preferences.FeedSettingsFragment;
+import de.danoeh.antennapod.ui.screen.feed.preferences.FeedTitleFilterDialog;
 import de.danoeh.antennapod.ui.screen.subscriptions.FeedMenuHandler;
 import de.danoeh.antennapod.ui.swipeactions.SwipeActions;
 import io.reactivex.rxjava3.core.Completable;
@@ -533,18 +534,29 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
             viewBinding.header.headerDescriptionLabel.setText(HtmlToPlainText.getPlainText(feed.getDescription()));
             viewBinding.header.subscribeNagLabel.setVisibility(
                     feed.hasInteractedWithEpisode() ? View.VISIBLE : View.GONE);
-        } else if (feed.getItemFilter() != null) {
-            FeedItemFilter filter = feed.getItemFilter();
-            if (filter.getValues().length > 0) {
+        } else {
+            boolean hasItemFilter = feed.getItemFilter() != null && feed.getItemFilter().getValues().length > 0;
+            boolean hasTitleFilter = feed.getPreferences() != null
+                    && !feed.getPreferences().getTitleFilter().isEmpty();
+            if (hasItemFilter || hasTitleFilter) {
                 viewBinding.header.txtvInformation.setText(R.string.filtered_label);
-                viewBinding.header.txtvInformation.setOnClickListener(l ->
-                        FeedItemFilterDialog.newInstance(feed).show(getChildFragmentManager(), null));
+                viewBinding.header.txtvInformation.setOnClickListener(l -> {
+                    if (hasItemFilter) {
+                        FeedItemFilterDialog.newInstance(feed).show(getChildFragmentManager(), null);
+                    } else {
+                        new FeedTitleFilterDialog(requireContext(), feed.getPreferences().getTitleFilter()) {
+                            @Override
+                            protected void onConfirmed(FeedTitleFilter filter) {
+                                feed.getPreferences().setTitleFilter(filter);
+                                DBWriter.setFeedPreferences(feed.getPreferences());
+                            }
+                        }.show();
+                    }
+                });
                 viewBinding.header.txtvInformation.setVisibility(View.VISIBLE);
             } else {
                 viewBinding.header.txtvInformation.setVisibility(View.GONE);
             }
-        } else {
-            viewBinding.header.txtvInformation.setVisibility(View.GONE);
         }
         boolean isNotSubscribed = feed.getState() == Feed.STATE_NOT_SUBSCRIBED;
         boolean isArchived = feed.getState() == Feed.STATE_ARCHIVED;

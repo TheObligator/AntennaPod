@@ -59,6 +59,7 @@ public class AutomaticDownloadAlgorithm {
                     FeedPreferences feedPrefs = newItem.getFeed().getPreferences();
                     boolean shouldAdd = (autoDownloadQueueEnabled && newItem.isTagged(FeedItem.TAG_QUEUE))
                             || (feedPrefs.isAutoDownload(globalAutoDownloadEnabled)
+                            && feedPrefs.getTitleFilter().matches(newItem)
                             && feedPrefs.getFilter().shouldAutoDownload(newItem));
                     if (shouldAdd) {
                         candidates.add(newItem);

@@ -26,6 +26,7 @@ public class FeedCursorMapperTest {
         Context context = InstrumentationRegistry.getInstrumentation().getContext();
 
         PodDBAdapter.init(context);
+        PodDBAdapter.deleteDatabase();
         adapter = PodDBAdapter.getInstance();
 
         writeFeedToDatabase();

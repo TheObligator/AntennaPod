@@ -102,6 +102,8 @@ public class FeedPreferences implements Serializable {
 
     @NonNull
     private FeedFilter filter;
+    @NonNull
+    private FeedTitleFilter titleFilter;
     private long feedID;
     private AutoDownloadSetting autoDownload;
     private boolean keepUpdated;
@@ -131,6 +133,18 @@ public class FeedPreferences implements Serializable {
                             float feedPlaybackSpeed, int feedSkipIntro, int feedSkipEnding, SkipSilence feedSkipSilence,
                             boolean showEpisodeNotification, NewEpisodesAction newEpisodesAction,
                             Set<String> tags) {
+        this(feedID, autoDownload, keepUpdated, autoDeleteAction, volumeAdaptionSetting, username, password,
+                filter, new FeedTitleFilter(), feedPlaybackSpeed, feedSkipIntro, feedSkipEnding, feedSkipSilence,
+                showEpisodeNotification, newEpisodesAction, tags);
+    }
+
+    public FeedPreferences(long feedID, AutoDownloadSetting autoDownload, boolean keepUpdated,
+                            AutoDeleteAction autoDeleteAction, VolumeAdaptionSetting volumeAdaptionSetting,
+                            String username, String password, @NonNull FeedFilter filter,
+                            @NonNull FeedTitleFilter titleFilter,
+                            float feedPlaybackSpeed, int feedSkipIntro, int feedSkipEnding, SkipSilence feedSkipSilence,
+                            boolean showEpisodeNotification, NewEpisodesAction newEpisodesAction,
+                            Set<String> tags) {
         this.feedID = feedID;
         this.autoDownload = autoDownload;
         this.keepUpdated = keepUpdated;
@@ -139,6 +153,7 @@ public class FeedPreferences implements Serializable {
         this.username = username;
         this.password = password;
         this.filter = filter;
+        this.titleFilter = titleFilter;
         this.feedPlaybackSpeed = feedPlaybackSpeed;
         this.feedSkipIntro = feedSkipIntro;
         this.feedSkipEnding = feedSkipEnding;
@@ -157,6 +172,15 @@ public class FeedPreferences implements Serializable {
 
     public void setFilter(@NonNull FeedFilter filter) {
         this.filter = filter;
+    }
+
+    @NonNull
+    public FeedTitleFilter getTitleFilter() {
+        return titleFilter;
+    }
+
+    public void setTitleFilter(@NonNull FeedTitleFilter titleFilter) {
+        this.titleFilter = titleFilter;
     }
 
     /**

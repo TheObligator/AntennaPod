@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
@@ -34,6 +35,7 @@ import de.danoeh.antennapod.event.settings.VolumeAdaptionChangedEvent;
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.model.feed.FeedFilter;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
+import de.danoeh.antennapod.model.feed.FeedTitleFilter;
 import de.danoeh.antennapod.model.feed.VolumeAdaptionSetting;
 import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
 import de.danoeh.antennapod.storage.database.DBReader;
@@ -59,6 +61,7 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
     private static final String TAG = "FeedSettingsPrefFrag";
     private static final String EXTRA_FEED_ID = "de.danoeh.antennapod.extra.feedId";
     private static final String PREF_EPISODE_FILTER = "episodeFilter";
+    private static final String PREF_TITLE_FILTER = "feedTitleFilter";
     private static final String PREF_AUTODOWNLOAD = "includeAutoDownload";
     private static final String PREF_SCREEN = "feedSettingsScreen";
     private static final String PREF_AUTHENTICATION = "authentication";
@@ -141,6 +144,7 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
                     updateAutoDeleteSummary();
                     updateAutoDownloadEnabledSummary();
                     updateNewEpisodesActionSummary();
+                    updateTitleFilterSummary();
 
                     findPreference(PREF_RECONNECT_LOCAL_FOLDER).setVisible(feed.isLocalFeed());
                     if (feed.isLocalFeed()) {
@@ -188,6 +192,17 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
                 }
             }.show();
             return false;
+        });
+        findPreference(PREF_TITLE_FILTER).setOnPreferenceClickListener(preference -> {
+            new FeedTitleFilterDialog(getContext(), feedPreferences.getTitleFilter()) {
+                @Override
+                protected void onConfirmed(FeedTitleFilter filter) {
+                    feedPreferences.setTitleFilter(filter);
+                    DBWriter.setFeedPreferences(feedPreferences);
+                    updateTitleFilterSummary();
+                }
+            }.show();
+            return true;
         });
         findPreference(PREF_AUTHENTICATION).setOnPreferenceClickListener(preference -> {
             new AuthenticationDialog(getContext(),
@@ -364,6 +379,27 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
         };
         autoDownloadPreference.setSummary(summary);
         autoDownloadPreference.setValue("" + feedPreferences.getAutoDownload().code);
+    }
+
+    private void updateTitleFilterSummary() {
+        Preference pref = findPreference(PREF_TITLE_FILTER);
+        if (pref == null || feedPreferences == null) {
+            return;
+        }
+        FeedTitleFilter titleFilter = feedPreferences.getTitleFilter();
+        if (titleFilter.isEmpty()) {
+            pref.setSummary(R.string.feed_title_filter_summary);
+        } else if (titleFilter.hasIncludeFilter() && titleFilter.hasExcludeFilter()) {
+            pref.setSummary(getString(R.string.feed_title_filter_summary_both,
+                    TextUtils.join(", ", titleFilter.getIncludeTerms()),
+                    TextUtils.join(", ", titleFilter.getExcludeTerms())));
+        } else if (titleFilter.hasIncludeFilter()) {
+            pref.setSummary(getString(R.string.feed_title_filter_summary_include,
+                    TextUtils.join(", ", titleFilter.getIncludeTerms())));
+        } else {
+            pref.setSummary(getString(R.string.feed_title_filter_summary_exclude,
+                    TextUtils.join(", ", titleFilter.getExcludeTerms())));
+        }
     }
 
     private void addLocalFolderResult(final Uri uri) {
