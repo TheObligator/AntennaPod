@@ -6,8 +6,12 @@ import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AttributeSet;
+import androidx.annotation.Nullable;
 import de.danoeh.antennapod.R;
+import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.ui.common.ThemeUtils;
+
+import java.util.List;
 
 public class ChapterSeekBar extends androidx.appcompat.widget.AppCompatSeekBar {
 
@@ -19,9 +23,11 @@ public class ChapterSeekBar extends androidx.appcompat.widget.AppCompatSeekBar {
     private float progressPrimary;
     private float progressSecondary;
     private float[] dividerPos;
+    private float[] skipRanges;
     private boolean isHighlighted = false;
     private final Paint paintBackground = new Paint();
     private final Paint paintProgressPrimary = new Paint();
+    private final Paint paintSkipSegment = new Paint();
 
     public ChapterSeekBar(Context context) {
         super(context);
@@ -46,6 +52,23 @@ public class ChapterSeekBar extends androidx.appcompat.widget.AppCompatSeekBar {
         paintBackground.setColor(ThemeUtils.getColorFromAttr(getContext(), R.attr.colorSurfaceVariant));
         paintBackground.setAlpha(128);
         paintProgressPrimary.setColor(ThemeUtils.getColorFromAttr(getContext(), R.attr.colorPrimary));
+        paintSkipSegment.setColor(ThemeUtils.getColorFromAttr(getContext(), R.attr.icon_yellow));
+    }
+
+    public void setSkipSegments(@Nullable List<SkipSegment> segments, long durationMs) {
+        if (segments == null || segments.isEmpty() || durationMs <= 0L) {
+            this.skipRanges = null;
+        } else {
+            this.skipRanges = new float[segments.size() * 2];
+            for (int i = 0; i < segments.size(); i++) {
+                SkipSegment segment = segments.get(i);
+                float start = Math.max(0.0f, Math.min(1.0f, segment.getStartMs() / (float) durationMs));
+                float end = Math.max(start, Math.min(1.0f, segment.getEndMs() / (float) durationMs));
+                this.skipRanges[i * 2] = start;
+                this.skipRanges[i * 2 + 1] = end;
+            }
+        }
+        invalidate();
     }
 
     /**
@@ -89,7 +112,25 @@ public class ChapterSeekBar extends androidx.appcompat.widget.AppCompatSeekBar {
         } else {
             drawProgressChapters(canvas);
         }
+        drawSkipSegments(canvas);
         drawThumb(canvas);
+    }
+
+    private void drawSkipSegments(Canvas canvas) {
+        if (skipRanges == null || width <= 0.0f) {
+            return;
+        }
+        final int saveCount = canvas.save();
+        canvas.translate(getPaddingLeft(), getPaddingTop());
+        float minWidth = density * 2.5f;
+        for (int i = 0; i < skipRanges.length; i += 2) {
+            float segLeft = skipRanges[i] * width;
+            float segRight = Math.min(width, Math.max(skipRanges[i + 1] * width, segLeft + minWidth));
+            if (segRight > segLeft) {
+                canvas.drawRect(segLeft, top, segRight, bottom, paintSkipSegment);
+            }
+        }
+        canvas.restoreToCount(saveCount);
     }
 
     private void drawProgress(Canvas canvas) {

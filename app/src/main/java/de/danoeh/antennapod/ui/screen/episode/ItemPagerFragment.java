@@ -22,6 +22,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.event.FeedItemEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
@@ -185,6 +186,13 @@ public class ItemPagerFragment extends Fragment implements MaterialToolbar.OnMen
                 refreshToolbarState();
                 return;
             }
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (item != null && item.getMedia() != null && item.getMedia().getId() == event.mediaId) {
+            refreshToolbarState();
         }
     }
 

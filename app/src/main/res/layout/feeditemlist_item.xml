@@ -163,6 +163,36 @@
                     style="@style/AntennaPod.TextView.FeedListItemSecondaryTitle"
                     tools:text="10 MB" />
 
+                <TextView
+                    android:id="@+id/separatorSkip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:text="·"
+                    android:visibility="gone"
+                    android:importantForAccessibility="no"
+                    style="@style/AntennaPod.TextView.FeedListItemSecondaryTitle" />
+
+                <ImageView
+                    android:id="@+id/ivSkipParsed"
+                    android:layout_width="12sp"
+                    android:layout_height="12sp"
+                    android:layout_marginEnd="2dp"
+                    android:visibility="gone"
+                    android:contentDescription="@string/ai_skip_parsed_label"
+                    app:tint="?attr/icon_green"
+                    app:srcCompat="@drawable/ic_check" />
+
+                <TextView
+                    android:id="@+id/txtvSkipCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:visibility="gone"
+                    style="@style/AntennaPod.TextView.FeedListItemSecondaryTitle"
+                    tools:text="3 ads" />
+
             </LinearLayout>
 
             <!--

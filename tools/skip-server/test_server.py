@@ -117,6 +117,77 @@ class SkipServerCoreTests(unittest.TestCase):
             finally:
                 app.state.skip_state.stop()
 
+    def test_priority_job_skips_queue_if_installed(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from app import create_app
+            from llm import SkipSegment
+            import threading
+        except ImportError:
+            self.skipTest("fastapi not installed in system python")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(
+                host="127.0.0.1",
+                port=8787,
+                llm_provider="openai",
+                openai_model="gpt-5-nano",
+                gemini_model="gemini-2.5-flash-lite",
+                whisper_model="test-whisper",
+                use_keychain=False,
+                job_ttl_seconds=3600,
+                max_upload_bytes=1024 * 1024,
+                work_dir=Path(tmpdir),
+                server_token="",
+                openai_api_key="test-key",
+                gemini_api_key="",
+            )
+
+            started_first = threading.Event()
+            release_first = threading.Event()
+            processed_order = []
+
+            def fake_transcribe(audio_path: Path, model_name: str):
+                content = audio_path.read_bytes().decode("utf-8")
+                processed_order.append(content)
+                if content == "first":
+                    started_first.set()
+                    release_first.wait(timeout=5.0)
+                return [Segment(start_ms=0, end_ms=10000, text=content)]
+
+            def fake_detect(*args, **kwargs):
+                return [SkipSegment(start_ms=0, end_ms=10000, label="ad", summary="test")]
+
+            app = create_app(settings=settings, transcribe_fn=fake_transcribe, detect_fn=fake_detect)
+            try:
+                client = TestClient(app)
+
+                def submit(label: str, priority: bool = False) -> str:
+                    created = client.post(
+                        "/jobs",
+                        json={"episodeTitle": label, "durationMs": 60000, "priority": priority},
+                    )
+                    job_id = created.json()["jobId"]
+                    client.put(f"/jobs/{job_id}/chunk", content=label.encode("utf-8"))
+                    client.post(f"/jobs/{job_id}/finalize")
+                    return job_id
+
+                id_first = submit("first", priority=False)
+                self.assertTrue(started_first.wait(timeout=5.0))
+                id_normal = submit("normal", priority=False)
+                id_urgent = submit("urgent", priority=True)
+                release_first.set()
+
+                for job_id in (id_first, id_normal, id_urgent):
+                    for _ in range(100):
+                        if client.get(f"/jobs/{job_id}").json()["status"] == "done":
+                            break
+                        time.sleep(0.02)
+
+                self.assertEqual(processed_order, ["first", "urgent", "normal"])
+            finally:
+                app.state.skip_state.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,9 +41,13 @@ import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.FeedListUpdateEvent;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipSegment;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.playback.service.PlaybackController;
 import de.danoeh.antennapod.playback.service.PlaybackService;
@@ -63,11 +67,13 @@ import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.disposables.Disposable;
 import io.reactivex.rxjava3.schedulers.Schedulers;
+import org.apache.commons.lang3.StringUtils;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -97,6 +103,8 @@ public class ItemFragment extends Fragment {
     private long itemId;
     private FeedItem item;
     private String webviewData;
+    private List<SkipSegment> skipSegments = Collections.emptyList();
+    private boolean isSkipAnalyzed = false;
 
     private ItemActionButton actionButton1;
     private ItemActionButton actionButton2;
@@ -176,6 +184,12 @@ public class ItemFragment extends Fragment {
         viewBinding.txtvTitle.setOnLongClickListener(v -> {
             ClipboardUtils.copyText(viewBinding.txtvTitle);
             return true;
+        });
+        viewBinding.parseAdsNowLabel.setOnClickListener(v -> {
+            if (item != null && item.getMedia() != null
+                    && SkipAnalysisWorker.enqueuePriority(requireContext(), item.getMedia().getId())) {
+                EventBus.getDefault().post(new MessageEvent(getString(R.string.ai_skip_parse_now_queued)));
+            }
         });
         return viewBinding.getRoot();
     }
@@ -343,6 +357,32 @@ public class ItemFragment extends Fragment {
         viewBinding.butAction2Text.setTransformationMethod(null);
         viewBinding.butAction2Icon.setImageResource(actionButton2.getDrawable());
         viewBinding.butAction2.setVisibility(actionButton2.getVisibility());
+
+        updateSkipStatus(media);
+    }
+
+    private void updateSkipStatus(@Nullable FeedMedia media) {
+        if (media != null && isSkipAnalyzed) {
+            viewBinding.skipTimelineContainer.setVisibility(View.VISIBLE);
+            viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+            int count = skipSegments.size();
+            viewBinding.txtvSkipStatus.setText(getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_skipped_count, count, count));
+            if (media.getDuration() > 0) {
+                viewBinding.skipTimeline.setVisibility(View.VISIBLE);
+                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+            } else {
+                viewBinding.skipTimeline.setVisibility(View.GONE);
+            }
+        } else if (media != null && media.isDownloaded()
+                && media.getSkipSegmentsFileUrl() != null
+                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
+            viewBinding.skipTimelineContainer.setVisibility(View.GONE);
+            viewBinding.parseAdsNowLabel.setVisibility(View.VISIBLE);
+        } else {
+            viewBinding.skipTimelineContainer.setVisibility(View.GONE);
+            viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+        }
     }
 
     @Override
@@ -403,6 +443,13 @@ public class ItemFragment extends Fragment {
         updateButtons();
     }
 
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (item != null && item.getMedia() != null && item.getMedia().getId() == event.mediaId) {
+            load();
+        }
+    }
+
     private void load() {
         if (disposable != null) {
             disposable.dispose();
@@ -428,8 +475,11 @@ public class ItemFragment extends Fragment {
         FeedItem feedItem = DBReader.getFeedItem(itemId);
         Context context = getContext();
         if (feedItem != null && context != null) {
-            int duration = feedItem.getMedia() != null ? feedItem.getMedia().getDuration() : Integer.MAX_VALUE;
+            FeedMedia media = feedItem.getMedia();
+            isSkipAnalyzed = SkipSegmentStorage.isAnalyzed(media);
+            skipSegments = isSkipAnalyzed ? SkipSegmentStorage.load(media) : Collections.emptyList();
             DBReader.loadDescriptionOfFeedItem(feedItem);
+            int duration = media != null ? media.getDuration() : Integer.MAX_VALUE;
             ShownotesCleaner t = new ShownotesCleaner(context, feedItem.getDescription(), duration);
             webviewData = t.processShownotes();
         }

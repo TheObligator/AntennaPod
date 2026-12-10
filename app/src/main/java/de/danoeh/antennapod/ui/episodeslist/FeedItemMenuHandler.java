@@ -20,6 +20,8 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
 import de.danoeh.antennapod.model.feed.Feed;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
 import de.danoeh.antennapod.playback.service.PlaybackController;
@@ -33,6 +35,7 @@ import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.appstartintent.MediaButtonStarter;
 import de.danoeh.antennapod.ui.view.LocalDeleteModal;
+import org.apache.commons.lang3.StringUtils;
 import org.greenrobot.eventbus.EventBus;
 
 /**
@@ -73,6 +76,7 @@ public class FeedItemMenuHandler {
         boolean canRemoveFavorite = false;
         boolean canShowTranscript = false;
         boolean canShowSocialInteract = false;
+        boolean canParseAdsNow = false;
 
         for (FeedItem item : selectedItems) {
             final boolean hasMedia = item.getMedia() != null;
@@ -93,6 +97,9 @@ public class FeedItemMenuHandler {
             canRemoveFavorite |= item.isTagged(FeedItem.TAG_FAVORITE);
             canShowTranscript |= item.hasTranscript();
             canShowSocialInteract |= item.getSocialInteractUrl() != null;
+            canParseAdsNow |= hasMedia && item.getMedia().isDownloaded()
+                    && item.getMedia().getSkipSegmentsFileUrl() != null
+                    && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl());
         }
 
         if (selectedItems.size() > 1) {
@@ -100,6 +107,7 @@ public class FeedItemMenuHandler {
             canShare = false;
             canShowTranscript = false;
             canShowSocialInteract = false;
+            canParseAdsNow = false;
             if (canAddFavorite) {
                 canRemoveFavorite = false;
             }
@@ -130,6 +138,12 @@ public class FeedItemMenuHandler {
         setItemVisibility(menu, R.id.remove_item, canDelete);
         setItemVisibility(menu, R.id.download_item, canDownload);
         setItemVisibility(menu, R.id.transcript_item, canShowTranscript);
+        setItemVisibility(menu, R.id.parse_ads_now_item, canParseAdsNow);
+        if (canParseAdsNow) {
+            boolean alreadyParsed = SkipSegmentStorage.isAnalyzed(selectedItems.get(0).getMedia());
+            setItemTitle(menu, R.id.parse_ads_now_item,
+                    alreadyParsed ? R.string.ai_skip_reparse_now_label : R.string.ai_skip_parse_now_label);
+        }
 
         if (selectedItems.size() == 1 && selectedItems.get(0).getFeed().getState() == Feed.STATE_NOT_SUBSCRIBED) {
             setItemVisibility(menu, R.id.mark_read_item, false);
@@ -226,6 +240,11 @@ public class FeedItemMenuHandler {
                             IntentUtils.openInBrowser(context, selectedItem.getSocialInteractUrl()))
                     .setNegativeButton(R.string.cancel_label, null)
                     .show();
+        } else if (menuItemId == R.id.parse_ads_now_item) {
+            if (selectedItem.getMedia() != null
+                    && SkipAnalysisWorker.enqueuePriority(context, selectedItem.getMedia().getId())) {
+                EventBus.getDefault().post(new MessageEvent(context.getString(R.string.ai_skip_parse_now_queued)));
+            }
         } else if (menuItemId == R.id.share_item) {
             ShareDialog shareDialog = ShareDialog.newInstance(selectedItem);
             shareDialog.show((fragment.getActivity().getSupportFragmentManager()), "ShareEpisodeDialog");

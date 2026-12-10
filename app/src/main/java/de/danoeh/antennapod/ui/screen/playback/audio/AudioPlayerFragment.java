@@ -59,6 +59,7 @@ import de.danoeh.antennapod.ui.screen.feed.preferences.SkipPreferenceDialog;
 import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.PlayerErrorEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.BufferUpdateEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
@@ -68,6 +69,8 @@ import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
 import de.danoeh.antennapod.model.feed.Chapter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipSegment;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.playback.Playable;
 import de.danoeh.antennapod.playback.cast.CastEnabledActivity;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
@@ -101,8 +104,12 @@ public class AudioPlayerFragment extends Fragment implements
     private ProgressBar progressIndicator;
     private CardView cardViewSeek;
     private TextView txtvSeek;
+    private View skipStatusLayout;
+    private TextView txtvSkipStatus;
 
     private FeedMedia currentMedia;
+    private List<SkipSegment> currentSkipSegments = Collections.emptyList();
+    private boolean currentMediaAnalyzed = false;
     private Disposable disposable;
     private boolean showTimeLeft;
     private boolean seekedToChapterStart = false;
@@ -140,6 +147,8 @@ public class AudioPlayerFragment extends Fragment implements
         progressIndicator = root.findViewById(R.id.progLoading);
         cardViewSeek = root.findViewById(R.id.cardViewSeek);
         txtvSeek = root.findViewById(R.id.txtvSeek);
+        skipStatusLayout = root.findViewById(R.id.skipStatusLayout);
+        txtvSkipStatus = root.findViewById(R.id.txtvSkipStatus);
 
         setupLengthTextView();
         setupControlButtons();
@@ -185,6 +194,23 @@ public class AudioPlayerFragment extends Fragment implements
         }
 
         sbPosition.setDividerPos(dividerPos);
+    }
+
+    private void updateSkipSegmentsUi() {
+        if (currentMedia == null) {
+            sbPosition.setSkipSegments(null, 0L);
+            skipStatusLayout.setVisibility(View.GONE);
+            return;
+        }
+        sbPosition.setSkipSegments(currentSkipSegments, currentMedia.getDuration());
+        if (currentMediaAnalyzed) {
+            int count = currentSkipSegments.size();
+            txtvSkipStatus.setText(getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_skipped_count, count, count));
+            skipStatusLayout.setVisibility(View.VISIBLE);
+        } else {
+            skipStatusLayout.setVisibility(View.GONE);
+        }
     }
 
     private void setupControlButtons() {
@@ -298,27 +324,40 @@ public class AudioPlayerFragment extends Fragment implements
         txtvPlaybackSpeed.setText(speedStr);
     }
 
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (currentMedia != null && currentMedia.getId() == event.mediaId) {
+            loadMediaInfo(false);
+        }
+    }
+
     private void loadMediaInfo(boolean includingChapters) {
         if (disposable != null) {
             disposable.dispose();
         }
-        disposable = Maybe.<FeedMedia>create(emitter -> {
+        disposable = Maybe.<LoadedMedia>create(emitter -> {
             FeedMedia media = DBReader.getFeedMedia(PlaybackPreferences.getCurrentlyPlayingFeedMediaId());
             if (media != null) {
                 if (includingChapters) {
                     ChapterUtils.loadChapters(media, getContext(), false);
                 }
-                emitter.onSuccess(media);
+                boolean analyzed = SkipSegmentStorage.isAnalyzed(media);
+                List<SkipSegment> skipSegments = analyzed
+                        ? SkipSegmentStorage.load(media)
+                        : Collections.emptyList();
+                emitter.onSuccess(new LoadedMedia(media, analyzed, skipSegments));
             } else {
                 emitter.onComplete();
             }
         })
         .subscribeOn(Schedulers.computation())
         .observeOn(AndroidSchedulers.mainThread())
-        .subscribe(media -> {
-            currentMedia = media;
+        .subscribe(loaded -> {
+            currentMedia = loaded.media;
+            currentMediaAnalyzed = loaded.analyzed;
+            currentSkipSegments = loaded.skipSegments;
             updateUi();
-            if (media.getChapters() == null && !includingChapters) {
+            if (loaded.media.getChapters() == null && !includingChapters) {
                 loadMediaInfo(true);
             }
         }, error -> Log.e(TAG, Log.getStackTraceString(error)));
@@ -331,6 +370,7 @@ public class AudioPlayerFragment extends Fragment implements
         updatePosition(new PlaybackPositionEvent(currentMedia.getPosition(), currentMedia.getDuration()));
         updatePlaybackSpeedButton(new SpeedChangedEvent(PlaybackSpeedUtils.getCurrentPlaybackSpeed(currentMedia)));
         setChapterDividers();
+        updateSkipSegmentsUi();
         setupOptionsMenu();
         boolean isPlaying = PlaybackService.isRunning
                 && PlaybackPreferences.getCurrentPlayerStatus() == PlaybackPreferences.PLAYER_STATUS_PLAYING;
@@ -441,7 +481,9 @@ public class AudioPlayerFragment extends Fragment implements
             float playbackSpeed = PlaybackSpeedUtils.getCurrentPlaybackSpeed(currentMedia);
             TimeSpeedConverter converter = new TimeSpeedConverter(playbackSpeed);
             int duration = currentMedia.getDuration();
-            int position = converter.convert((int) (prog * duration));
+            long rawPositionMs = (long) (prog * duration);
+            int position = converter.convert((int) rawPositionMs);
+            SkipSegment hoveredSkip = findSkipSegmentAt(rawPositionMs);
             int newChapterIndex = Chapter.getAfterPosition(currentMedia.getChapters(), position);
             if (newChapterIndex > -1) {
                 if (!sbPosition.isPressed() && currentChapterIndex != newChapterIndex) {
@@ -458,12 +500,30 @@ public class AudioPlayerFragment extends Fragment implements
                     }
                     sbPosition.highlightCurrentChapter();
                 }
-                txtvSeek.setText(currentMedia.getChapters().get(newChapterIndex).getTitle()
-                                + "\n" + Converter.getDurationStringLong(position));
+                if (hoveredSkip != null) {
+                    txtvSeek.setText(getString(R.string.ai_skip_seek_label, hoveredSkip.getLabel())
+                            + "\n" + Converter.getDurationStringLong(position));
+                } else {
+                    txtvSeek.setText(currentMedia.getChapters().get(newChapterIndex).getTitle()
+                            + "\n" + Converter.getDurationStringLong(position));
+                }
+            } else if (hoveredSkip != null) {
+                txtvSeek.setText(getString(R.string.ai_skip_seek_label, hoveredSkip.getLabel())
+                        + "\n" + Converter.getDurationStringLong(position));
             } else {
                 txtvSeek.setText(Converter.getDurationStringLong(position));
             }
         }
+    }
+
+    @Nullable
+    private SkipSegment findSkipSegmentAt(long positionMs) {
+        for (SkipSegment segment : currentSkipSegments) {
+            if (segment.contains(positionMs)) {
+                return segment;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -611,5 +671,17 @@ public class AudioPlayerFragment extends Fragment implements
 
     public void scrollToPage(int page) {
         scrollToPage(page, false);
+    }
+
+    private static final class LoadedMedia {
+        final FeedMedia media;
+        final boolean analyzed;
+        final List<SkipSegment> skipSegments;
+
+        LoadedMedia(FeedMedia media, boolean analyzed, List<SkipSegment> skipSegments) {
+            this.media = media;
+            this.analyzed = analyzed;
+            this.skipSegments = skipSegments;
+        }
     }
 }

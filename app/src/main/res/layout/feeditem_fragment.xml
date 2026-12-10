@@ -188,6 +188,60 @@
             android:foreground="?attr/selectableItemBackground"
             android:text="@string/state_deleted_not_subscribed" />
 
+        <LinearLayout
+            android:id="@+id/skipTimelineContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="8dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:layout_marginEnd="4dp"
+                    android:contentDescription="@string/ai_skip_parsed_label"
+                    app:srcCompat="@drawable/ic_check"
+                    app:tint="?attr/icon_green" />
+
+                <TextView
+                    android:id="@+id/txtvSkipStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    style="@style/AntennaPod.TextView.ListItemSecondaryTitle"
+                    tools:text="3 ads skipped" />
+
+            </LinearLayout>
+
+            <de.danoeh.antennapod.ui.screen.episode.SkipTimelineView
+                android:id="@+id/skipTimeline"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="6dp" />
+
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/parseAdsNowLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="8dp"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="6dp"
+            android:background="@drawable/bg_message_info"
+            android:textColor="?attr/colorAccent"
+            android:visibility="gone"
+            android:foreground="?attr/selectableItemBackground"
+            android:text="@string/ai_skip_parse_now_label" />
+
         <TextView
             android:id="@+id/noMediaLabel"
             android:layout_width="match_parent"

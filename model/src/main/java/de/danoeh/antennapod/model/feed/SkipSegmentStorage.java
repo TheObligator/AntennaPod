@@ -17,9 +17,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class SkipSegmentStorage {
     private static final String TAG = "SkipSegmentStorage";
+    private static final ConcurrentHashMap<String, CachedSegments> CACHE = new ConcurrentHashMap<>();
 
     private SkipSegmentStorage() {
     }
@@ -36,10 +38,29 @@ public final class SkipSegmentStorage {
         return new File(fileUrl);
     }
 
+    public static boolean isAnalyzed(@Nullable FeedMedia media) {
+        File file = getSkipFile(media);
+        return file != null && file.exists();
+    }
+
+    public static int getSkipSegmentCount(@Nullable FeedMedia media) {
+        File file = getSkipFile(media);
+        if (file == null || !file.exists()) {
+            if (file != null) {
+                CACHE.remove(file.getAbsolutePath());
+            }
+            return -1;
+        }
+        return readFile(file).size();
+    }
+
     @NonNull
     public static List<SkipSegment> load(@Nullable FeedMedia media) {
         File file = getSkipFile(media);
         if (file == null || !file.exists()) {
+            if (file != null) {
+                CACHE.remove(file.getAbsolutePath());
+            }
             return Collections.emptyList();
         }
         return readFile(file);
@@ -47,8 +68,16 @@ public final class SkipSegmentStorage {
 
     @NonNull
     public static List<SkipSegment> readFile(@NonNull File file) {
+        String key = file.getAbsolutePath();
         if (!file.exists()) {
+            CACHE.remove(key);
             return Collections.emptyList();
+        }
+        long lastModified = file.lastModified();
+        long length = file.length();
+        CachedSegments cached = CACHE.get(key);
+        if (cached != null && cached.lastModified == lastModified && cached.length == length) {
+            return cached.segments;
         }
         StringBuilder content = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(
@@ -57,9 +86,11 @@ public final class SkipSegmentStorage {
             while ((line = reader.readLine()) != null) {
                 content.append(line).append('\n');
             }
-            return parseJson(content.toString());
+            List<SkipSegment> parsed = Collections.unmodifiableList(parseJson(content.toString()));
+            CACHE.put(key, new CachedSegments(lastModified, length, parsed));
+            return parsed;
         } catch (IOException | JSONException e) {
-            Log.w(TAG, "Failed to read skip segments from " + file.getAbsolutePath(), e);
+            Log.w(TAG, "Failed to read skip segments from " + key, e);
             return Collections.emptyList();
         }
     }
@@ -69,6 +100,10 @@ public final class SkipSegmentStorage {
         try (FileOutputStream outputStream = new FileOutputStream(file, false)) {
             outputStream.write(json.getBytes(StandardCharsets.UTF_8));
         }
+        List<SkipSegment> sorted = new ArrayList<>(segments);
+        Collections.sort(sorted, (a, b) -> Long.compare(a.getStartMs(), b.getStartMs()));
+        CACHE.put(file.getAbsolutePath(),
+                new CachedSegments(file.lastModified(), file.length(), Collections.unmodifiableList(sorted)));
     }
 
     @NonNull
@@ -112,5 +147,17 @@ public final class SkipSegmentStorage {
             }
         }
         return array.toString();
+    }
+
+    private static final class CachedSegments {
+        final long lastModified;
+        final long length;
+        final List<SkipSegment> segments;
+
+        CachedSegments(long lastModified, long length, List<SkipSegment> segments) {
+            this.lastModified = lastModified;
+            this.length = length;
+            this.segments = segments;
+        }
     }
 }

@@ -51,6 +51,11 @@
         android:title="@string/reset_playback_position_label">
     </item>
     <item
+        android:id="@+id/parse_ads_now_item"
+        custom:showAsAction="collapseActionView"
+        android:title="@string/ai_skip_parse_now_label">
+    </item>
+    <item
         android:id="@+id/visit_website_item"
         android:icon="@drawable/ic_web"
         custom:showAsAction="ifRoom|collapseActionView"

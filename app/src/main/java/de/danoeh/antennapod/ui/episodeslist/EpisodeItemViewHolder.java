@@ -24,6 +24,7 @@ import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.ui.common.DateFormatter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.playback.MediaType;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
@@ -48,6 +49,9 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
     private final TextView position;
     private final TextView duration;
     private final TextView size;
+    private final TextView separatorSkip;
+    private final ImageView ivSkipParsed;
+    private final TextView txtvSkipCount;
     public final ImageView isInbox;
     public final ImageView isInQueue;
     private final ImageView isVideo;
@@ -81,6 +85,9 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         isInbox = itemView.findViewById(R.id.statusInbox);
         isFavorite = itemView.findViewById(R.id.isFavorite);
         size = itemView.findViewById(R.id.size);
+        separatorSkip = itemView.findViewById(R.id.separatorSkip);
+        ivSkipParsed = itemView.findViewById(R.id.ivSkipParsed);
+        txtvSkipCount = itemView.findViewById(R.id.txtvSkipCount);
         separatorIcons = itemView.findViewById(R.id.separatorIcons);
         secondaryActionProgress = itemView.findViewById(R.id.secondaryActionProgress);
         secondaryActionButton = itemView.findViewById(R.id.secondaryActionButton);
@@ -119,6 +126,9 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
             progressBar.setVisibility(View.GONE);
             duration.setVisibility(View.GONE);
             position.setVisibility(View.GONE);
+            separatorSkip.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.GONE);
+            txtvSkipCount.setVisibility(View.GONE);
             itemView.setActivated(false);
         }
 
@@ -191,6 +201,19 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         } else {
             size.setText("");
         }
+
+        int skipCount = SkipSegmentStorage.getSkipSegmentCount(media);
+        if (skipCount >= 0) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setText(activity.getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_count, skipCount, skipCount));
+        } else {
+            separatorSkip.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.GONE);
+            txtvSkipCount.setVisibility(View.GONE);
+        }
     }
 
     public void bindDummy() {
@@ -211,6 +234,9 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         position.setVisibility(View.GONE);
         dragHandle.setVisibility(View.GONE);
         size.setText("");
+        separatorSkip.setVisibility(View.GONE);
+        ivSkipParsed.setVisibility(View.GONE);
+        txtvSkipCount.setVisibility(View.GONE);
         itemView.setActivated(false);
         placeholder.setText("");
         if (coverHolder.getVisibility() == View.VISIBLE) {
