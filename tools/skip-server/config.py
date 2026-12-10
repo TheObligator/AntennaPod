@@ -65,6 +65,7 @@ class Settings:
     server_token: str
     openai_api_key: str
     gemini_api_key: str
+    openai_reasoning_effort: str = "low"
 
     @property
     def active_model(self) -> str:
@@ -90,7 +91,7 @@ def load_settings() -> Settings:
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8788")),
         llm_provider=provider,
-        openai_model=os.getenv("OPENAI_MODEL", "gpt-5-nano"),
+        openai_model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite"),
         whisper_model=os.getenv("WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo"),
         use_keychain=use_keychain,
@@ -100,4 +101,5 @@ def load_settings() -> Settings:
         server_token=resolve_secret("SKIP_SERVER_TOKEN", "bearer-token", use_keychain),
         openai_api_key=resolve_secret("OPENAI_API_KEY", "openai-api-key", use_keychain),
         gemini_api_key=resolve_secret("GEMINI_API_KEY", "gemini-api-key", use_keychain),
+        openai_reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "low").strip(),
     )

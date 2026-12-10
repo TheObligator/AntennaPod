@@ -166,6 +166,8 @@ def _call_openai(settings: Settings, user_prompt: str) -> Dict[str, Any]:
             {"role": "user", "content": user_prompt},
         ],
     }
+    if settings.openai_reasoning_effort:
+        body["reasoning_effort"] = settings.openai_reasoning_effort
     with httpx.Client(timeout=120.0) as client:
         response = client.post("https://api.openai.com/v1/chat/completions", headers=headers, json=body)
         _raise_for_provider_error("OpenAI", response)
