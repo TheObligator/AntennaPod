@@ -51,6 +51,11 @@
         android:title="@string/reset_playback_position_label" />
 
     <item
+        android:id="@+id/parse_ads_now_item"
+        android:menuCategory="container"
+        android:title="@string/ai_skip_parse_now_label" />
+
+    <item
         android:id="@+id/share_item"
         android:menuCategory="container"
         android:title="@string/share_label" />

@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import hmac
+import itertools
 import logging
 import queue
 import threading
@@ -26,6 +27,7 @@ class CreateJobRequest(BaseModel):
     durationMs: int = 0
     rssTranscript: Optional[str] = None
     filename: str = Field(default="episode.mp3", max_length=255)
+    priority: bool = False
 
 
 @dataclass
@@ -37,6 +39,7 @@ class JobRecord:
     description: str
     duration_ms: int
     rss_transcript: Optional[str]
+    priority: bool = False
     status: str = "uploading"
     bytes_received: int = 0
     created_at: float = field(default_factory=time.time)
@@ -58,15 +61,20 @@ class SkipServerState:
         self.detect_fn = detect_fn
         self.jobs: Dict[str, JobRecord] = {}
         self.lock = threading.Lock()
-        self.job_queue: "queue.Queue[str]" = queue.Queue()
+        self._queue_seq = itertools.count()
+        self.job_queue: "queue.PriorityQueue[Tuple[int, int, str]]" = queue.PriorityQueue()
         self._stop_event = threading.Event()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
     def stop(self) -> None:
         self._stop_event.set()
-        self.job_queue.put("")
+        self.job_queue.put((-1, -1, ""))
         self._worker.join(timeout=5.0)
+
+    def enqueue_job(self, job_id: str, priority: bool) -> None:
+        rank = 0 if priority else 1
+        self.job_queue.put((rank, next(self._queue_seq), job_id))
 
     def cleanup_expired_jobs(self) -> None:
         now = time.time()
@@ -89,7 +97,7 @@ class SkipServerState:
 
     def _worker_loop(self) -> None:
         while not self._stop_event.is_set():
-            job_id = self.job_queue.get()
+            _, _, job_id = self.job_queue.get()
             if not job_id or self._stop_event.is_set():
                 continue
             with self.lock:
@@ -176,6 +184,7 @@ def create_app(
             description=payload.description,
             duration_ms=payload.durationMs,
             rss_transcript=payload.rssTranscript,
+            priority=payload.priority,
         )
         with state.lock:
             state.jobs[job_id] = job
@@ -215,7 +224,8 @@ def create_app(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No audio uploaded")
             job.status = "queued"
             job.updated_at = time.time()
-        state.job_queue.put(job_id)
+            is_priority = job.priority
+        state.enqueue_job(job_id, is_priority)
         return {"jobId": job_id, "status": "queued"}
 
     @app.get("/jobs/{job_id}", dependencies=[Depends(verify_auth)])

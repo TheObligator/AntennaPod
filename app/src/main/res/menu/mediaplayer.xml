@@ -81,6 +81,12 @@
     </item>
 
     <item
+        android:id="@+id/parse_ads_now_item"
+        android:title="@string/ai_skip_parse_now_label"
+        custom:showAsAction="never">
+    </item>
+
+    <item
         android:id="@+id/open_social_interact_url"
         android:icon="@drawable/ic_chat"
         custom:showAsAction="never"

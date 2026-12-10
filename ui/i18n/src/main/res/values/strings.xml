@@ -1083,4 +1083,18 @@
     <string name="ai_skip_server_test_failed">Connection failed: %1$s</string>
     <string name="ai_skip_server_url_empty">Enter a server URL first</string>
     <string name="ai_skip_skipped_snackbar">Skipped %1$s (%2$ds)</string>
+    <string name="ai_skip_parsed_label">Ads parsed</string>
+    <plurals name="ai_skip_ads_count">
+        <item quantity="one">%d ad</item>
+        <item quantity="other">%d ads</item>
+    </plurals>
+    <plurals name="ai_skip_ads_skipped_count">
+        <item quantity="one">%d ad skipped</item>
+        <item quantity="other">%d ads skipped</item>
+    </plurals>
+    <string name="ai_skip_parse_now_label">Parse ads now</string>
+    <string name="ai_skip_reparse_now_label">Re-parse ads now</string>
+    <string name="ai_skip_parse_now_queued">Queued for immediate ad parsing</string>
+    <string name="ai_skip_analyzing_notification">Analyzing episode for ads</string>
+    <string name="ai_skip_seek_label">Skipped: %1$s</string>
 </resources>

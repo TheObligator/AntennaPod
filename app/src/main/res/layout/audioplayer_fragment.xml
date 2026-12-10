@@ -116,6 +116,39 @@
                     android:textColor="?android:attr/textColorSecondary"
                     android:textSize="@dimen/text_size_micro" />
 
+                <LinearLayout
+                    android:id="@+id/skipStatusLayout"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_centerInParent="true"
+                    android:layout_toEndOf="@id/txtvPosition"
+                    android:layout_toStartOf="@id/txtvLength"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="12sp"
+                        android:layout_height="12sp"
+                        android:layout_marginEnd="3dp"
+                        android:contentDescription="@string/ai_skip_parsed_label"
+                        app:srcCompat="@drawable/ic_check"
+                        app:tint="?attr/icon_green" />
+
+                    <TextView
+                        android:id="@+id/txtvSkipStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:textColor="?android:attr/textColorSecondary"
+                        android:textSize="@dimen/text_size_micro"
+                        tools:text="3 ads skipped" />
+
+                </LinearLayout>
+
                 <de.danoeh.antennapod.ui.screen.playback.audio.NoRelayoutTextView
                     android:id="@+id/txtvLength"
                     android:layout_width="wrap_content"

@@ -4,23 +4,29 @@ import android.content.Context;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
 import androidx.work.BackoffPolicy;
 import androidx.work.Constraints;
 import androidx.work.Data;
 import androidx.work.ExistingWorkPolicy;
+import androidx.work.ForegroundInfo;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.OutOfQuotaPolicy;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
+import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.common.AntennapodHttpClient;
+import de.danoeh.antennapod.net.download.service.R;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
+import de.danoeh.antennapod.ui.notifications.NotificationUtils;
 import de.danoeh.antennapod.ui.transcript.TranscriptUtils;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -38,12 +44,14 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 public class SkipAnalysisWorker extends Worker {
     private static final String TAG = "SkipAnalysisWorker";
     private static final String WORK_DATA_MEDIA_ID = "media_id";
+    private static final String WORK_DATA_PRIORITY = "priority";
     private static final String WORK_NAME_PREFIX = "SkipAnalysis-";
     private static final int CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
     private static final long POLL_INTERVAL_MS = 5000L;
@@ -79,10 +87,45 @@ public class SkipAnalysisWorker extends Worker {
                 WORK_NAME_PREFIX + mediaId, ExistingWorkPolicy.KEEP, request);
     }
 
+    public static boolean enqueuePriority(@NonNull Context context, long mediaId) {
+        String serverUrl = UserPreferences.getAiSkipServerUrl();
+        if (StringUtils.isBlank(serverUrl)) {
+            return false;
+        }
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(SkipAnalysisWorker.class)
+                .setInputData(new Data.Builder()
+                        .putLong(WORK_DATA_MEDIA_ID, mediaId)
+                        .putBoolean(WORK_DATA_PRIORITY, true)
+                        .build())
+                .setConstraints(constraints)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NAME_PREFIX + mediaId, ExistingWorkPolicy.REPLACE, request);
+        return true;
+    }
+
+    @NonNull
+    @Override
+    public ForegroundInfo getForegroundInfo() {
+        return new ForegroundInfo(
+                R.id.notification_skip_analysis,
+                new NotificationCompat.Builder(getApplicationContext(), NotificationUtils.CHANNEL_ID_DOWNLOADING)
+                        .setContentTitle(getApplicationContext().getString(R.string.ai_skip_analyzing_notification))
+                        .setSmallIcon(R.drawable.ic_notification_sync)
+                        .setOngoing(true)
+                        .build());
+    }
+
     @NonNull
     @Override
     public Result doWork() {
-        if (!UserPreferences.isAiSkipEnabled()) {
+        boolean priority = getInputData().getBoolean(WORK_DATA_PRIORITY, false);
+        if (!priority && !UserPreferences.isAiSkipEnabled()) {
             return Result.success();
         }
         String baseUrl = normalizeBaseUrl(UserPreferences.getAiSkipServerUrl());
@@ -99,7 +142,7 @@ public class SkipAnalysisWorker extends Worker {
             return Result.success();
         }
         File skipFile = SkipSegmentStorage.getSkipFile(media);
-        if (skipFile == null || skipFile.exists()) {
+        if (skipFile == null || (!priority && skipFile.exists())) {
             return Result.success();
         }
 
@@ -111,7 +154,7 @@ public class SkipAnalysisWorker extends Worker {
                 .build();
 
         try {
-            String jobId = createJob(client, baseUrl, token, media, audioFile);
+            String jobId = createJob(client, baseUrl, token, media, audioFile, priority);
             uploadAudioChunks(client, baseUrl, token, jobId, audioFile);
             finalizeJob(client, baseUrl, token, jobId);
             JSONObject jobResult = pollUntilComplete(client, baseUrl, token, jobId);
@@ -120,6 +163,9 @@ public class SkipAnalysisWorker extends Worker {
             }
             persistResult(media, skipFile, jobResult);
             EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+            if (media.getItem() != null) {
+                EventBus.getDefault().post(new FeedItemEvent(Collections.singletonList(media.getItem()), false));
+            }
             return Result.success();
         } catch (AuthException e) {
             Log.e(TAG, "Authentication failed for skip server: " + e.getMessage());
@@ -141,7 +187,7 @@ public class SkipAnalysisWorker extends Worker {
     }
 
     private String createJob(OkHttpClient client, String baseUrl, String token,
-                             FeedMedia media, File audioFile) throws IOException, JSONException,
+                             FeedMedia media, File audioFile, boolean priority) throws IOException, JSONException,
             AuthException, FatalServerException {
         FeedItem item = media.getItem();
         JSONObject payload = new JSONObject();
@@ -150,6 +196,7 @@ public class SkipAnalysisWorker extends Worker {
         payload.put("description", item != null && item.getDescription() != null ? item.getDescription() : "");
         payload.put("durationMs", media.getDuration());
         payload.put("filename", audioFile.getName());
+        payload.put("priority", priority);
         String rssTranscript = readExistingTranscript(media);
         if (rssTranscript != null) {
             payload.put("rssTranscript", rssTranscript);
