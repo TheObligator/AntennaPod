@@ -52,6 +52,7 @@ import de.danoeh.antennapod.playback.base.PlayerStatus;
 import de.danoeh.antennapod.playback.base.RewindAfterPauseUtils;
 import de.danoeh.antennapod.playback.cast.CastPlayerWrapper;
 import de.danoeh.antennapod.playback.service.internal.AiSkipController;
+import de.danoeh.antennapod.playback.service.internal.SkipSoundPlayer;
 import de.danoeh.antennapod.playback.service.internal.ExoPlayerUtils;
 import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
 import de.danoeh.antennapod.playback.service.internal.PlayableUtils;
@@ -547,6 +548,7 @@ public class Media3PlaybackService extends MediaLibraryService {
                                     if (skipSegment != null) {
                                         long targetPos = Math.min(skipSegment.getEndMs(), duration);
                                         player.seekTo(targetPos);
+                                        SkipSoundPlayer.playSkipChime();
                                         int skippedSeconds = Math.max(
                                                 1, (int) Math.round((targetPos - position) / 1000.0));
                                         EventBus.getDefault().post(new MessageEvent(

@@ -34,7 +34,7 @@ class SkipServerCoreTests(unittest.TestCase):
         raw = [
             {"startMs": 1000, "endMs": 3000, "label": "ad", "summary": "too short"},
             {"startMs": 10000, "endMs": 30000, "label": "sponsor", "summary": "Acme"},
-            {"startMs": 31000, "endMs": 50000, "label": "sponsor", "summary": "Beta"},
+            {"startMs": 34000, "endMs": 50000, "label": "sponsor", "summary": "Beta"},
             {"startMs": 95000, "endMs": 120000, "label": "outro", "summary": "End"},
         ]
         cleaned = sanitize_skips(raw, duration_ms=105000)

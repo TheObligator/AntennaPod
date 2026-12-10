@@ -9,6 +9,7 @@ import androidx.collection.ArrayMap;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import de.danoeh.antennapod.R;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.screen.AnimatedPreferenceFragment;
 import de.danoeh.antennapod.ui.preferences.screen.SkipServerDialog;
@@ -62,13 +63,26 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
     }
 
     private void setupAiSkipPreferences() {
+        Preference enabledPref = findPreference(UserPreferences.PREF_AI_SKIP_ENABLED);
+        if (enabledPref != null) {
+            enabledPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                if (Boolean.TRUE.equals(newValue)) {
+                    UserPreferences.setAiSkipEnabled(true);
+                    SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(requireContext());
+                }
+                return true;
+            });
+        }
         Preference serverPref = findPreference(PREF_AI_SKIP_SERVER_LAUNCHER);
         if (serverPref == null) {
             return;
         }
         updateAiSkipServerSummary(serverPref);
         serverPref.setOnPreferenceClickListener(preference -> {
-            new SkipServerDialog(requireContext(), () -> updateAiSkipServerSummary(serverPref)).show();
+            new SkipServerDialog(requireContext(), () -> {
+                updateAiSkipServerSummary(serverPref);
+                SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(requireContext());
+            }).show();
             return true;
         });
     }
