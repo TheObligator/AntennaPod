@@ -41,8 +41,12 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.event.EpisodeDownloadEvent;
 import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
 import de.danoeh.antennapod.event.MessageEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.StreamingConfirmationEvent;
 import de.danoeh.antennapod.model.download.DownloadStatus;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.net.download.service.feed.FeedUpdateManagerImpl;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
@@ -89,6 +93,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 
 /**
@@ -266,6 +271,32 @@ public class MainActivity extends CastEnabledActivity implements NavigationToolb
                     }
                     DownloadServiceInterface.get().setCurrentDownloads(updatedEpisodes);
                     EventBus.getDefault().postSticky(new EpisodeDownloadEvent(updatedEpisodes));
+                });
+        WorkManager.getInstance(this)
+                .getWorkInfosByTagLiveData(SkipAnalysisWorker.WORK_TAG)
+                .observe(this, workInfos -> {
+                    Map<Long, SkipAnalysisStatus> activeStatuses = new HashMap<>();
+                    for (WorkInfo workInfo : workInfos) {
+                        WorkInfo.State workState = workInfo.getState();
+                        if (workState != WorkInfo.State.ENQUEUED
+                                && workState != WorkInfo.State.RUNNING
+                                && workState != WorkInfo.State.BLOCKED) {
+                            continue;
+                        }
+                        long mediaId = SkipAnalysisWorker.extractMediaId(workInfo.getTags());
+                        if (mediaId <= 0L) {
+                            continue;
+                        }
+                        SkipAnalysisStatus status = SkipAnalysisWorker.statusFromWorkInfo(workInfo);
+                        SkipAnalysisStatus existing = activeStatuses.get(mediaId);
+                        if (existing == null || workState == WorkInfo.State.RUNNING) {
+                            activeStatuses.put(mediaId, status);
+                        }
+                    }
+                    Set<Long> changedMediaIds = SkipSegmentStorage.syncActiveStatuses(activeStatuses);
+                    for (Long mediaId : changedMediaIds) {
+                        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+                    }
                 });
     }
 

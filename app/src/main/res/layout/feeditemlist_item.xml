@@ -173,6 +173,15 @@
                     android:importantForAccessibility="no"
                     style="@style/AntennaPod.TextView.FeedListItemSecondaryTitle" />
 
+                <ProgressBar
+                    android:id="@+id/progressSkipParsing"
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:layout_marginEnd="3dp"
+                    android:indeterminate="true"
+                    android:visibility="gone" />
+
                 <ImageView
                     android:id="@+id/ivSkipParsed"
                     android:layout_width="12sp"

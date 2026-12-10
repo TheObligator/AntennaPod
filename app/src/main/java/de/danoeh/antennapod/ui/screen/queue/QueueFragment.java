@@ -56,12 +56,14 @@ import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
 import de.danoeh.antennapod.event.QueueEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.ui.episodeslist.EpisodeMultiSelectActionHandler;
 import de.danoeh.antennapod.ui.swipeactions.SwipeActions;
 import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
+import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.model.feed.SortOrder;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.common.EmptyViewHandler;
@@ -206,6 +208,20 @@ public class QueueFragment extends Fragment implements MaterialToolbar.OnMenuIte
         }
         if (event.unreadStatusChanged) {
             refreshToolbarState();
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (queue == null || recyclerAdapter == null) {
+            return;
+        }
+        for (int i = 0; i < queue.size(); i++) {
+            FeedMedia media = queue.get(i).getMedia();
+            if (media != null && media.getId() == event.mediaId) {
+                recyclerAdapter.notifyItemChangedCompat(i);
+                return;
+            }
         }
     }
 

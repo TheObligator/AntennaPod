@@ -1,5 +1,6 @@
 package de.danoeh.antennapod.ui.screen.playback.audio;
 
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -8,6 +9,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -15,6 +17,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.cardview.widget.CardView;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
 import androidx.media3.session.MediaController;
@@ -23,6 +26,7 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.playback.service.PlaybackController;
@@ -55,8 +59,10 @@ import de.danoeh.antennapod.BuildConfig;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.ui.common.Converter;
+import de.danoeh.antennapod.ui.common.ThemeUtils;
 import de.danoeh.antennapod.ui.screen.feed.preferences.SkipPreferenceDialog;
 import de.danoeh.antennapod.event.FeedItemEvent;
+import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.PlayerErrorEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
 import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
@@ -69,15 +75,18 @@ import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
 import de.danoeh.antennapod.model.feed.Chapter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.playback.Playable;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.playback.cast.CastEnabledActivity;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
 import io.reactivex.rxjava3.disposables.Disposable;
 import io.reactivex.rxjava3.schedulers.Schedulers;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * Shows the audio player.
@@ -105,11 +114,14 @@ public class AudioPlayerFragment extends Fragment implements
     private CardView cardViewSeek;
     private TextView txtvSeek;
     private View skipStatusLayout;
+    private ProgressBar progressSkipStatus;
+    private ImageView ivSkipStatus;
     private TextView txtvSkipStatus;
+    private ColorStateList defaultSkipStatusColor;
 
     private FeedMedia currentMedia;
     private List<SkipSegment> currentSkipSegments = Collections.emptyList();
-    private boolean currentMediaAnalyzed = false;
+    private SkipAnalysisStatus currentSkipStatus = SkipAnalysisStatus.none();
     private Disposable disposable;
     private boolean showTimeLeft;
     private boolean seekedToChapterStart = false;
@@ -148,7 +160,11 @@ public class AudioPlayerFragment extends Fragment implements
         cardViewSeek = root.findViewById(R.id.cardViewSeek);
         txtvSeek = root.findViewById(R.id.txtvSeek);
         skipStatusLayout = root.findViewById(R.id.skipStatusLayout);
+        progressSkipStatus = root.findViewById(R.id.progressSkipStatus);
+        ivSkipStatus = root.findViewById(R.id.ivSkipStatus);
         txtvSkipStatus = root.findViewById(R.id.txtvSkipStatus);
+        defaultSkipStatusColor = txtvSkipStatus.getTextColors();
+        skipStatusLayout.setOnClickListener(v -> showSkipFailureDialogIfNeeded());
 
         setupLengthTextView();
         setupControlButtons();
@@ -203,14 +219,69 @@ public class AudioPlayerFragment extends Fragment implements
             return;
         }
         sbPosition.setSkipSegments(currentSkipSegments, currentMedia.getDuration());
-        if (currentMediaAnalyzed) {
+        if (currentSkipStatus.isInProgress()) {
+            progressSkipStatus.setVisibility(View.VISIBLE);
+            ivSkipStatus.setVisibility(View.GONE);
+            txtvSkipStatus.setTextColor(defaultSkipStatusColor);
+            txtvSkipStatus.setText(currentSkipStatus.getState() == SkipAnalysisStatus.State.QUEUED
+                    ? R.string.ai_skip_status_queued_short
+                    : R.string.ai_skip_status_parsing_short);
+            skipStatusLayout.setClickable(false);
+            skipStatusLayout.setVisibility(View.VISIBLE);
+        } else if (currentSkipStatus.isFailed()) {
+            progressSkipStatus.setVisibility(View.GONE);
+            ivSkipStatus.setVisibility(View.VISIBLE);
+            ivSkipStatus.setImageResource(R.drawable.ic_error);
+            int errorColor = ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_red);
+            ImageViewCompat.setImageTintList(ivSkipStatus, ColorStateList.valueOf(errorColor));
+            txtvSkipStatus.setTextColor(errorColor);
+            txtvSkipStatus.setText(currentSkipStatus.isTimedOut()
+                    ? R.string.ai_skip_status_timed_out_short
+                    : R.string.ai_skip_status_failed_short);
+            skipStatusLayout.setClickable(true);
+            skipStatusLayout.setVisibility(View.VISIBLE);
+        } else if (currentSkipStatus.isParsed()) {
+            progressSkipStatus.setVisibility(View.GONE);
+            ivSkipStatus.setVisibility(View.VISIBLE);
+            ivSkipStatus.setImageResource(R.drawable.ic_check);
+            ImageViewCompat.setImageTintList(ivSkipStatus,
+                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
+            txtvSkipStatus.setTextColor(defaultSkipStatusColor);
             int count = currentSkipSegments.size();
             txtvSkipStatus.setText(getResources().getQuantityString(
                     R.plurals.ai_skip_ads_skipped_count, count, count));
+            skipStatusLayout.setClickable(false);
             skipStatusLayout.setVisibility(View.VISIBLE);
         } else {
+            skipStatusLayout.setClickable(false);
             skipStatusLayout.setVisibility(View.GONE);
         }
+    }
+
+    private void showSkipFailureDialogIfNeeded() {
+        if (currentMedia == null || !currentSkipStatus.isFailed() || getContext() == null) {
+            return;
+        }
+        String detail = StringUtils.isNotBlank(currentSkipStatus.getMessage())
+                ? currentSkipStatus.getMessage()
+                : getString(R.string.ai_skip_status_unknown_error);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(currentSkipStatus.isTimedOut()
+                        ? R.string.ai_skip_status_timed_out_title
+                        : R.string.ai_skip_status_failed_title)
+                .setMessage(detail)
+                .setNegativeButton(R.string.close_label, null);
+        if (currentMedia.isDownloaded()
+                && currentMedia.getSkipSegmentsFileUrl() != null
+                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
+            final long mediaId = currentMedia.getId();
+            builder.setPositiveButton(R.string.ai_skip_retry_parse_label, (d, which) -> {
+                if (SkipAnalysisWorker.enqueuePriority(requireContext(), mediaId)) {
+                    EventBus.getDefault().post(new MessageEvent(getString(R.string.ai_skip_parse_now_queued)));
+                }
+            });
+        }
+        builder.show();
     }
 
     private void setupControlButtons() {
@@ -341,11 +412,11 @@ public class AudioPlayerFragment extends Fragment implements
                 if (includingChapters) {
                     ChapterUtils.loadChapters(media, getContext(), false);
                 }
-                boolean analyzed = SkipSegmentStorage.isAnalyzed(media);
-                List<SkipSegment> skipSegments = analyzed
+                SkipAnalysisStatus status = SkipSegmentStorage.getStatus(media);
+                List<SkipSegment> skipSegments = SkipSegmentStorage.isAnalyzed(media)
                         ? SkipSegmentStorage.load(media)
                         : Collections.emptyList();
-                emitter.onSuccess(new LoadedMedia(media, analyzed, skipSegments));
+                emitter.onSuccess(new LoadedMedia(media, status, skipSegments));
             } else {
                 emitter.onComplete();
             }
@@ -354,7 +425,7 @@ public class AudioPlayerFragment extends Fragment implements
         .observeOn(AndroidSchedulers.mainThread())
         .subscribe(loaded -> {
             currentMedia = loaded.media;
-            currentMediaAnalyzed = loaded.analyzed;
+            currentSkipStatus = loaded.status;
             currentSkipSegments = loaded.skipSegments;
             updateUi();
             if (loaded.media.getChapters() == null && !includingChapters) {
@@ -438,6 +509,10 @@ public class AudioPlayerFragment extends Fragment implements
         int convertedDuration = converter.convert(event.getDuration());
         int remainingTime = converter.convert(Math.max(event.getDuration() - event.getPosition(), 0));
         if (currentMedia != null) {
+            if (currentMedia.getDuration() <= 0 && event.getDuration() > 0) {
+                currentMedia.setDuration(event.getDuration());
+                sbPosition.setSkipSegments(currentSkipSegments, event.getDuration());
+            }
             currentChapterIndex = Chapter.getAfterPosition(currentMedia.getChapters(), convertedPosition);
         }
         Log.d(TAG, "currentPosition " + Converter.getDurationStringLong(convertedPosition));
@@ -675,12 +750,12 @@ public class AudioPlayerFragment extends Fragment implements
 
     private static final class LoadedMedia {
         final FeedMedia media;
-        final boolean analyzed;
+        final SkipAnalysisStatus status;
         final List<SkipSegment> skipSegments;
 
-        LoadedMedia(FeedMedia media, boolean analyzed, List<SkipSegment> skipSegments) {
+        LoadedMedia(FeedMedia media, SkipAnalysisStatus status, List<SkipSegment> skipSegments) {
             this.media = media;
-            this.analyzed = analyzed;
+            this.status = status;
             this.skipSegments = skipSegments;
         }
     }

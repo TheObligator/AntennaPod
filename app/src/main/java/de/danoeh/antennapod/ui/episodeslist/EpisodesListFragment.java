@@ -43,10 +43,12 @@ import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.FeedListUpdateEvent;
 import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.ui.swipeactions.SwipeActions;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
+import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.ui.common.EmptyViewHandler;
 import de.danoeh.antennapod.ui.common.LiftOnScrollListener;
 import io.reactivex.rxjava3.core.Completable;
@@ -344,6 +346,20 @@ public abstract class EpisodesListFragment extends Fragment
             } else if (getFilter().matches(item)) {
                 // Found something new
                 loadItems();
+                return;
+            }
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (episodes == null || listAdapter == null) {
+            return;
+        }
+        for (int i = 0; i < episodes.size(); i++) {
+            FeedMedia media = episodes.get(i).getMedia();
+            if (media != null && media.getId() == event.mediaId) {
+                listAdapter.notifyItemChangedCompat(i);
                 return;
             }
         }

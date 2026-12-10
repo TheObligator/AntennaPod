@@ -203,7 +203,17 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
+                <ProgressBar
+                    android:id="@+id/progressSkipStatus"
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:layout_marginEnd="6dp"
+                    android:indeterminate="true"
+                    android:visibility="gone" />
+
                 <ImageView
+                    android:id="@+id/ivSkipStatus"
                     android:layout_width="14dp"
                     android:layout_height="14dp"
                     android:layout_marginEnd="4dp"
@@ -219,6 +229,17 @@
                     tools:text="3 ads skipped" />
 
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtvSkipErrorDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="4"
+                android:ellipsize="end"
+                android:visibility="gone"
+                style="@style/AntennaPod.TextView.ListItemSecondaryTitle"
+                tools:text="OpenAI HTTP 429: You have no credits remaining." />
 
             <de.danoeh.antennapod.ui.screen.episode.SkipTimelineView
                 android:id="@+id/skipTimeline"

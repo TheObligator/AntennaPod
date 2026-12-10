@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.Futures;
 import de.danoeh.antennapod.event.DownloadLogEvent;
 
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.serviceinterface.AutoDownloadManager;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
@@ -141,6 +142,7 @@ public class DBWriter {
                     Log.d(TAG, "Deletion of skip segments file failed.");
                 }
             }
+            SkipSegmentStorage.clearAllForMedia(media.getId(), media);
 
             // delete downloaded media file
             File mediaFile = new File(media.getLocalFileUrl());

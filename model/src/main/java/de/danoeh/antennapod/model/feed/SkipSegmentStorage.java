@@ -16,12 +16,18 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class SkipSegmentStorage {
     private static final String TAG = "SkipSegmentStorage";
     private static final ConcurrentHashMap<String, CachedSegments> CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, CachedStatus> STATUS_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, SkipAnalysisStatus> ACTIVE_STATUSES = new ConcurrentHashMap<>();
 
     private SkipSegmentStorage() {
     }
@@ -36,6 +42,183 @@ public final class SkipSegmentStorage {
             return null;
         }
         return new File(fileUrl);
+    }
+
+    @Nullable
+    public static File getStatusFile(@Nullable FeedMedia media) {
+        if (media == null) {
+            return null;
+        }
+        String fileUrl = media.getSkipStatusFileUrl();
+        if (fileUrl == null) {
+            return null;
+        }
+        return new File(fileUrl);
+    }
+
+    public static void setActiveStatus(long mediaId, @NonNull SkipAnalysisStatus status) {
+        if (mediaId <= 0L) {
+            return;
+        }
+        ACTIVE_STATUSES.put(mediaId, status);
+    }
+
+    public static boolean setActiveStatusIfAbsent(long mediaId, @NonNull SkipAnalysisStatus status) {
+        if (mediaId <= 0L) {
+            return false;
+        }
+        return ACTIVE_STATUSES.putIfAbsent(mediaId, status) == null;
+    }
+
+    public static void clearActiveStatus(long mediaId, @Nullable UUID workerId) {
+        if (mediaId <= 0L) {
+            return;
+        }
+        if (workerId == null) {
+            ACTIVE_STATUSES.remove(mediaId);
+            return;
+        }
+        SkipAnalysisStatus existing = ACTIVE_STATUSES.get(mediaId);
+        if (existing == null) {
+            return;
+        }
+        UUID existingWorker = existing.getWorkerId();
+        if (existingWorker == null || existingWorker.equals(workerId)) {
+            ACTIVE_STATUSES.remove(mediaId, existing);
+        }
+    }
+
+    @Nullable
+    public static SkipAnalysisStatus getActiveStatus(long mediaId) {
+        return ACTIVE_STATUSES.get(mediaId);
+    }
+
+    @NonNull
+    public static Set<Long> syncActiveStatuses(@NonNull Map<Long, SkipAnalysisStatus> activeMap) {
+        Set<Long> changed = new HashSet<>();
+        for (Map.Entry<Long, SkipAnalysisStatus> entry : activeMap.entrySet()) {
+            long mediaId = entry.getKey();
+            SkipAnalysisStatus next = entry.getValue();
+            SkipAnalysisStatus prev = ACTIVE_STATUSES.put(mediaId, next);
+            if (!next.isSameVisualState(prev)) {
+                changed.add(mediaId);
+            }
+        }
+        for (Long mediaId : new ArrayList<>(ACTIVE_STATUSES.keySet())) {
+            if (!activeMap.containsKey(mediaId)) {
+                SkipAnalysisStatus removed = ACTIVE_STATUSES.remove(mediaId);
+                if (removed != null) {
+                    changed.add(mediaId);
+                }
+            }
+        }
+        return changed;
+    }
+
+    public static void writeFailure(@NonNull File statusFile, @Nullable String errorMessage, boolean timedOut)
+            throws IOException {
+        long now = System.currentTimeMillis();
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("status", "failed");
+            obj.put("error", errorMessage != null ? errorMessage : "");
+            obj.put("timedOut", timedOut);
+            obj.put("updatedAtMs", now);
+        } catch (JSONException e) {
+            throw new IOException("Failed to serialize skip status", e);
+        }
+        try (FileOutputStream outputStream = new FileOutputStream(statusFile, false)) {
+            outputStream.write(obj.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        SkipAnalysisStatus status = SkipAnalysisStatus.failed(errorMessage, timedOut, now);
+        STATUS_CACHE.put(statusFile.getAbsolutePath(),
+                new CachedStatus(statusFile.lastModified(), statusFile.length(), status));
+    }
+
+    @Nullable
+    public static SkipAnalysisStatus readFailure(@NonNull File statusFile) {
+        String key = statusFile.getAbsolutePath();
+        if (!statusFile.exists()) {
+            STATUS_CACHE.remove(key);
+            return null;
+        }
+        long lastModified = statusFile.lastModified();
+        long length = statusFile.length();
+        CachedStatus cached = STATUS_CACHE.get(key);
+        if (cached != null && cached.lastModified == lastModified && cached.length == length) {
+            return cached.status;
+        }
+        StringBuilder content = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(statusFile), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                content.append(line).append('\n');
+            }
+            JSONObject obj = new JSONObject(content.toString());
+            if (!"failed".equals(obj.optString("status", ""))) {
+                STATUS_CACHE.remove(key);
+                return null;
+            }
+            String error = obj.optString("error", "");
+            boolean timedOut = obj.optBoolean("timedOut", false);
+            long updatedAtMs = obj.optLong("updatedAtMs", lastModified);
+            SkipAnalysisStatus status = SkipAnalysisStatus.failed(
+                    error.isEmpty() ? null : error, timedOut, updatedAtMs);
+            STATUS_CACHE.put(key, new CachedStatus(lastModified, length, status));
+            return status;
+        } catch (IOException | JSONException e) {
+            Log.w(TAG, "Failed to read skip status from " + key, e);
+            return null;
+        }
+    }
+
+    public static void clearFailure(@Nullable FeedMedia media) {
+        File statusFile = getStatusFile(media);
+        if (statusFile == null) {
+            return;
+        }
+        STATUS_CACHE.remove(statusFile.getAbsolutePath());
+        if (statusFile.exists() && !statusFile.delete()) {
+            Log.w(TAG, "Failed to delete skip status file " + statusFile.getAbsolutePath());
+        }
+    }
+
+    public static void clearAllForMedia(long mediaId, @Nullable FeedMedia media) {
+        clearActiveStatus(mediaId, null);
+        clearFailure(media);
+        File skipFile = getSkipFile(media);
+        if (skipFile != null) {
+            CACHE.remove(skipFile.getAbsolutePath());
+        }
+    }
+
+    @NonNull
+    public static SkipAnalysisStatus getStatus(@Nullable FeedMedia media) {
+        if (media == null) {
+            return SkipAnalysisStatus.none();
+        }
+        SkipAnalysisStatus active = ACTIVE_STATUSES.get(media.getId());
+        if (active != null) {
+            return active;
+        }
+        File statusFile = getStatusFile(media);
+        File skipFile = getSkipFile(media);
+        boolean hasSkipFile = skipFile != null && skipFile.exists();
+        if (statusFile != null && statusFile.exists()) {
+            SkipAnalysisStatus failure = readFailure(statusFile);
+            if (failure != null && (!hasSkipFile || failure.getUpdatedAtMs() >= skipFile.lastModified())) {
+                return failure;
+            }
+        } else if (statusFile != null) {
+            STATUS_CACHE.remove(statusFile.getAbsolutePath());
+        }
+        if (hasSkipFile) {
+            return SkipAnalysisStatus.parsed(readFile(skipFile).size(), skipFile.lastModified());
+        } else if (skipFile != null) {
+            CACHE.remove(skipFile.getAbsolutePath());
+        }
+        return SkipAnalysisStatus.none();
     }
 
     public static boolean isAnalyzed(@Nullable FeedMedia media) {
@@ -158,6 +341,18 @@ public final class SkipSegmentStorage {
             this.lastModified = lastModified;
             this.length = length;
             this.segments = segments;
+        }
+    }
+
+    private static final class CachedStatus {
+        final long lastModified;
+        final long length;
+        final SkipAnalysisStatus status;
+
+        CachedStatus(long lastModified, long length, SkipAnalysisStatus status) {
+            this.lastModified = lastModified;
+            this.length = length;
+            this.status = status;
         }
     }
 }

@@ -1,6 +1,7 @@
 package de.danoeh.antennapod.ui.screen.episode;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.text.Layout;
 import android.text.TextUtils;
@@ -12,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.TextView;
 import androidx.annotation.Nullable;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.FitCenter;
@@ -45,6 +47,7 @@ import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
@@ -104,7 +107,8 @@ public class ItemFragment extends Fragment {
     private FeedItem item;
     private String webviewData;
     private List<SkipSegment> skipSegments = Collections.emptyList();
-    private boolean isSkipAnalyzed = false;
+    private SkipAnalysisStatus skipStatus = SkipAnalysisStatus.none();
+    private ColorStateList defaultSkipStatusColor;
 
     private ItemActionButton actionButton1;
     private ItemActionButton actionButton2;
@@ -122,6 +126,7 @@ public class ItemFragment extends Fragment {
                              @Nullable Bundle savedInstanceState) {
         super.onCreateView(inflater, container, savedInstanceState);
         viewBinding = FeeditemFragmentBinding.inflate(inflater, container, false);
+        defaultSkipStatusColor = viewBinding.txtvSkipStatus.getTextColors();
         viewBinding.header.setVisibility(View.INVISIBLE);
         viewBinding.txtvPodcast.setOnClickListener(v -> openPodcast());
         viewBinding.txtvTitle.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_FULL);
@@ -362,9 +367,76 @@ public class ItemFragment extends Fragment {
     }
 
     private void updateSkipStatus(@Nullable FeedMedia media) {
-        if (media != null && isSkipAnalyzed) {
+        if (media == null) {
+            viewBinding.skipTimelineContainer.setVisibility(View.GONE);
+            viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+            return;
+        }
+        boolean canParse = media.isDownloaded()
+                && media.getSkipSegmentsFileUrl() != null
+                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl());
+
+        if (skipStatus.isInProgress()) {
             viewBinding.skipTimelineContainer.setVisibility(View.VISIBLE);
             viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+            viewBinding.progressSkipStatus.setVisibility(View.VISIBLE);
+            viewBinding.ivSkipStatus.setVisibility(View.GONE);
+            viewBinding.txtvSkipStatus.setTextColor(defaultSkipStatusColor);
+            if (skipStatus.getState() == SkipAnalysisStatus.State.UPLOADING) {
+                viewBinding.txtvSkipStatus.setText(R.string.ai_skip_status_uploading_detail);
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
+            } else if (skipStatus.getState() == SkipAnalysisStatus.State.ANALYZING) {
+                viewBinding.txtvSkipStatus.setText(R.string.ai_skip_status_analyzing_detail);
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
+            } else if (StringUtils.isNotBlank(skipStatus.getMessage())) {
+                viewBinding.txtvSkipStatus.setText(
+                        getString(R.string.ai_skip_status_retrying_detail, skipStatus.getMessage()));
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
+            } else {
+                viewBinding.txtvSkipStatus.setText(R.string.ai_skip_status_queued_detail);
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
+            }
+            if (!skipSegments.isEmpty() && media.getDuration() > 0) {
+                viewBinding.skipTimeline.setVisibility(View.VISIBLE);
+                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+            } else {
+                viewBinding.skipTimeline.setVisibility(View.GONE);
+            }
+        } else if (skipStatus.isFailed()) {
+            viewBinding.skipTimelineContainer.setVisibility(View.VISIBLE);
+            viewBinding.progressSkipStatus.setVisibility(View.GONE);
+            viewBinding.ivSkipStatus.setVisibility(View.VISIBLE);
+            viewBinding.ivSkipStatus.setImageResource(R.drawable.ic_error);
+            int errorColor = ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_red);
+            ImageViewCompat.setImageTintList(viewBinding.ivSkipStatus, ColorStateList.valueOf(errorColor));
+            viewBinding.txtvSkipStatus.setTextColor(errorColor);
+            viewBinding.txtvSkipStatus.setText(skipStatus.isTimedOut()
+                    ? R.string.ai_skip_status_timed_out_title
+                    : R.string.ai_skip_status_failed_title);
+            if (StringUtils.isNotBlank(skipStatus.getMessage())) {
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.VISIBLE);
+                viewBinding.txtvSkipErrorDetail.setText(skipStatus.getMessage());
+            } else {
+                viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
+            }
+            if (!skipSegments.isEmpty() && media.getDuration() > 0) {
+                viewBinding.skipTimeline.setVisibility(View.VISIBLE);
+                viewBinding.skipTimeline.setTimeline(skipSegments, media.getPosition(), media.getDuration());
+            } else {
+                viewBinding.skipTimeline.setVisibility(View.GONE);
+            }
+            viewBinding.parseAdsNowLabel.setText(R.string.ai_skip_retry_parse_label);
+            viewBinding.parseAdsNowLabel.setVisibility(canParse ? View.VISIBLE : View.GONE);
+        } else if (skipStatus.isParsed()) {
+            viewBinding.skipTimelineContainer.setVisibility(View.VISIBLE);
+            viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+            viewBinding.progressSkipStatus.setVisibility(View.GONE);
+            viewBinding.ivSkipStatus.setVisibility(View.VISIBLE);
+            viewBinding.ivSkipStatus.setImageResource(R.drawable.ic_check);
+            ImageViewCompat.setImageTintList(viewBinding.ivSkipStatus,
+                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
+            viewBinding.txtvSkipStatus.setTextColor(defaultSkipStatusColor);
+            viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
             int count = skipSegments.size();
             viewBinding.txtvSkipStatus.setText(getResources().getQuantityString(
                     R.plurals.ai_skip_ads_skipped_count, count, count));
@@ -374,10 +446,9 @@ public class ItemFragment extends Fragment {
             } else {
                 viewBinding.skipTimeline.setVisibility(View.GONE);
             }
-        } else if (media != null && media.isDownloaded()
-                && media.getSkipSegmentsFileUrl() != null
-                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
+        } else if (canParse) {
             viewBinding.skipTimelineContainer.setVisibility(View.GONE);
+            viewBinding.parseAdsNowLabel.setText(R.string.ai_skip_parse_now_label);
             viewBinding.parseAdsNowLabel.setVisibility(View.VISIBLE);
         } else {
             viewBinding.skipTimelineContainer.setVisibility(View.GONE);
@@ -476,8 +547,10 @@ public class ItemFragment extends Fragment {
         Context context = getContext();
         if (feedItem != null && context != null) {
             FeedMedia media = feedItem.getMedia();
-            isSkipAnalyzed = SkipSegmentStorage.isAnalyzed(media);
-            skipSegments = isSkipAnalyzed ? SkipSegmentStorage.load(media) : Collections.emptyList();
+            skipStatus = SkipSegmentStorage.getStatus(media);
+            skipSegments = SkipSegmentStorage.isAnalyzed(media)
+                    ? SkipSegmentStorage.load(media)
+                    : Collections.emptyList();
             DBReader.loadDescriptionOfFeedItem(feedItem);
             int duration = media != null ? media.getDuration() : Integer.MAX_VALUE;
             ShownotesCleaner t = new ShownotesCleaner(context, feedItem.getDescription(), duration);

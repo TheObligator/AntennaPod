@@ -82,7 +82,8 @@ class SkipServerState:
             expired_ids = [
                 job_id
                 for job_id, job in self.jobs.items()
-                if job.status in ("done", "error") and (now - job.updated_at) > self.settings.job_ttl_seconds
+                if job.status in ("done", "error", "uploading")
+                and (now - job.updated_at) > self.settings.job_ttl_seconds
             ]
             for job_id in expired_ids:
                 job = self.jobs.pop(job_id)

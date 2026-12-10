@@ -4,7 +4,7 @@ import time
 import unittest
 
 from config import Settings
-from llm import extract_json_object, parse_timestamp_value, sanitize_skips
+from llm import _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
 from transcriber import Segment, segments_to_prompt_text, segments_to_vtt
 
 
@@ -49,6 +49,23 @@ class SkipServerCoreTests(unittest.TestCase):
     def test_extract_json_object_strips_code_fences(self) -> None:
         parsed = extract_json_object('```json\n{"skips": [{"startMs": 0, "endMs": 10000}]}\n```')
         self.assertEqual(len(parsed["skips"]), 1)
+
+    def test_raise_for_provider_error_extracts_message(self) -> None:
+        class FakeResponse:
+            is_success = False
+            status_code = 429
+            text = '{"error": {"message": "You have no credits remaining."}}'
+
+            def json(self):
+                return {"error": {"message": "You have no credits remaining.", "code": "credit_balance_exhausted"}}
+
+            def raise_for_status(self):
+                raise AssertionError("should have raised RuntimeError with detail")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            _raise_for_provider_error("OpenAI", FakeResponse())
+        self.assertIn("OpenAI HTTP 429", str(ctx.exception))
+        self.assertIn("You have no credits remaining.", str(ctx.exception))
 
     def test_fastapi_chunked_job_flow_if_installed(self) -> None:
         try:
@@ -185,6 +202,42 @@ class SkipServerCoreTests(unittest.TestCase):
                         time.sleep(0.02)
 
                 self.assertEqual(processed_order, ["first", "urgent", "normal"])
+            finally:
+                app.state.skip_state.stop()
+
+    def test_cleanup_removes_stale_uploading_jobs_if_installed(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from app import create_app
+        except ImportError:
+            self.skipTest("fastapi not installed in system python")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(
+                host="127.0.0.1",
+                port=8787,
+                llm_provider="openai",
+                openai_model="gpt-5-nano",
+                gemini_model="gemini-2.5-flash-lite",
+                whisper_model="test-whisper",
+                use_keychain=False,
+                job_ttl_seconds=1,
+                max_upload_bytes=1024 * 1024,
+                work_dir=Path(tmpdir),
+                server_token="",
+                openai_api_key="test-key",
+                gemini_api_key="",
+            )
+            app = create_app(settings=settings)
+            try:
+                client = TestClient(app)
+                created = client.post("/jobs", json={"episodeTitle": "Abandoned", "durationMs": 60000})
+                job_id = created.json()["jobId"]
+                client.put(f"/jobs/{job_id}/chunk", content=b"partial")
+                app.state.skip_state.jobs[job_id].updated_at = time.time() - 10
+                app.state.skip_state.cleanup_expired_jobs()
+                self.assertNotIn(job_id, app.state.skip_state.jobs)
+                self.assertEqual(list(Path(tmpdir).iterdir()), [])
             finally:
                 app.state.skip_state.stop()
 

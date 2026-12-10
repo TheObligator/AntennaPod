@@ -1,6 +1,7 @@
 package de.danoeh.antennapod.playback.service.internal;
 
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
@@ -15,7 +16,11 @@ import org.robolectric.RuntimeEnvironment;
 import java.io.File;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -112,5 +117,59 @@ public class AiSkipControllerTest {
         assertTrue(skipFile.delete());
         assertFalse(SkipSegmentStorage.isAnalyzed(media));
         assertEquals(-1, SkipSegmentStorage.getSkipSegmentCount(media));
+    }
+
+    @Test
+    public void testAnalysisStatusLifecycleAndPrecedence() throws Exception {
+        File audioFile = tempFolder.newFile("episode3.mp3");
+        FeedMedia media = new FeedMedia(null, "https://example.com/episode3.mp3", 1000L, "audio/mpeg");
+        media.setId(777L);
+        media.setLocalFileUrl(audioFile.getAbsolutePath());
+
+        SkipSegmentStorage.clearAllForMedia(media.getId(), media);
+        assertEquals(SkipAnalysisStatus.State.NONE, SkipSegmentStorage.getStatus(media).getState());
+
+        UUID worker1 = UUID.randomUUID();
+        UUID worker2 = UUID.randomUUID();
+        SkipSegmentStorage.setActiveStatus(media.getId(), SkipAnalysisStatus.queued(null, worker1));
+        assertEquals(SkipAnalysisStatus.State.QUEUED, SkipSegmentStorage.getStatus(media).getState());
+        assertTrue(SkipSegmentStorage.getStatus(media).isInProgress());
+
+        SkipSegmentStorage.setActiveStatus(media.getId(), SkipAnalysisStatus.uploading(worker2));
+        SkipSegmentStorage.clearActiveStatus(media.getId(), worker1);
+        assertEquals(SkipAnalysisStatus.State.UPLOADING, SkipSegmentStorage.getStatus(media).getState());
+
+        SkipSegmentStorage.clearActiveStatus(media.getId(), worker2);
+        File statusFile = SkipSegmentStorage.getStatusFile(media);
+        assertNotNull(statusFile);
+        SkipSegmentStorage.writeFailure(statusFile, "OpenAI HTTP 429: No credits", false);
+        SkipAnalysisStatus failed = SkipSegmentStorage.getStatus(media);
+        assertTrue(failed.isFailed());
+        assertFalse(failed.isTimedOut());
+        assertEquals("OpenAI HTTP 429: No credits", failed.getMessage());
+
+        SkipSegmentStorage.setActiveStatus(media.getId(), SkipAnalysisStatus.analyzing(worker2));
+        assertEquals(SkipAnalysisStatus.State.ANALYZING, SkipSegmentStorage.getStatus(media).getState());
+
+        Map<Long, SkipAnalysisStatus> emptySync = new HashMap<>();
+        Set<Long> changed = SkipSegmentStorage.syncActiveStatuses(emptySync);
+        assertTrue(changed.contains(media.getId()));
+        assertTrue(SkipSegmentStorage.getStatus(media).isFailed());
+
+        SkipSegmentStorage.writeFailure(statusFile, "Timed out waiting for skip server", true);
+        SkipAnalysisStatus timedOut = SkipSegmentStorage.getStatus(media);
+        assertTrue(timedOut.isFailed());
+        assertTrue(timedOut.isTimedOut());
+
+        SkipSegmentStorage.clearFailure(media);
+        File skipFile = SkipSegmentStorage.getSkipFile(media);
+        assertNotNull(skipFile);
+        SkipSegmentStorage.writeFile(skipFile, Collections.singletonList(
+                new SkipSegment(1000L, 15000L, "ad", "Test")));
+        SkipAnalysisStatus parsed = SkipSegmentStorage.getStatus(media);
+        assertTrue(parsed.isParsed());
+        assertEquals(1, parsed.getSegmentCount());
+
+        SkipSegmentStorage.clearAllForMedia(media.getId(), media);
     }
 }
