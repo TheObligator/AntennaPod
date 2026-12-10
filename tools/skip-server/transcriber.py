@@ -1,9 +1,15 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 import json
 import subprocess
 import sys
+
+SAMPLE_RATE = 16000
+MIN_HOLE_SECONDS = 8.0
+MIN_CHARS_PER_SECOND = 8.0
+MIN_RECOVERED_CHARS = 20
+RETRY_OFFSETS_SECONDS = (-10.0, 5.0, -5.0)
 
 
 @dataclass(frozen=True)
@@ -73,19 +79,88 @@ def transcribe_in_subprocess(audio_path: Path, model_name: str) -> List[Segment]
     return segments
 
 
+def _count_chars(segments: List[Dict[str, Any]]) -> int:
+    return sum(len(seg["text"]) for seg in segments)
+
+
+def find_transcript_holes(segments: List[Dict[str, Any]], duration: float) -> List[Tuple[float, float]]:
+    holes: List[Tuple[float, float]] = []
+
+    def add_hole(start: float, end: float) -> None:
+        if holes and start <= holes[-1][1]:
+            holes[-1] = (holes[-1][0], max(holes[-1][1], end))
+        else:
+            holes.append((start, end))
+
+    covered_until = 0.0
+    for seg in segments:
+        if seg["start"] - covered_until >= MIN_HOLE_SECONDS:
+            add_hole(covered_until, seg["start"])
+        length = seg["end"] - seg["start"]
+        if length >= MIN_HOLE_SECONDS and len(seg["text"]) < length * MIN_CHARS_PER_SECOND:
+            add_hole(seg["start"], seg["end"])
+        covered_until = max(covered_until, seg["end"])
+    if duration - covered_until >= MIN_HOLE_SECONDS:
+        add_hole(covered_until, duration)
+    return holes
+
+
+def fill_transcript_holes(
+    segments: List[Dict[str, Any]],
+    duration: float,
+    transcribe_range: Callable[[float, float], List[Dict[str, Any]]],
+) -> List[Dict[str, Any]]:
+    result = list(segments)
+    for hole_start, hole_end in find_transcript_holes(segments, duration):
+
+        def in_hole(seg: Dict[str, Any]) -> bool:
+            return hole_start <= (seg["start"] + seg["end"]) / 2 <= hole_end
+
+        best: List[Dict[str, Any]] = []
+        for offset in RETRY_OFFSETS_SECONDS:
+            retried = transcribe_range(max(0.0, hole_start + offset), hole_end)
+            candidate = [
+                {**seg, "start": max(hole_start, seg["start"]), "end": min(hole_end, seg["end"])}
+                for seg in retried
+                if in_hole(seg)
+            ]
+            if _count_chars(candidate) > _count_chars(best):
+                best = candidate
+        existing = [seg for seg in result if in_hole(seg)]
+        if _count_chars(best) >= _count_chars(existing) + MIN_RECOVERED_CHARS:
+            result = [seg for seg in result if not in_hole(seg)] + best
+            result.sort(key=lambda seg: seg["start"])
+    return result
+
+
 def _run_worker(audio_path: str, model_name: str) -> None:
     import mlx_whisper
+    from mlx_whisper.audio import load_audio
 
-    output: Dict[str, Any] = mlx_whisper.transcribe(audio_path, path_or_hf_repo=model_name)
-    raw_segments = output.get("segments", [])
-    compact = [
-        {
-            "start": float(seg.get("start", 0.0)),
-            "end": float(seg.get("end", 0.0)),
-            "text": str(seg.get("text", "")).strip(),
-        }
-        for seg in raw_segments
-    ]
+    audio = load_audio(audio_path)
+    duration = len(audio) / SAMPLE_RATE
+    language = None
+
+    def transcribe_range(start: float, end: float) -> List[Dict[str, Any]]:
+        nonlocal language
+        output: Dict[str, Any] = mlx_whisper.transcribe(
+            audio[int(start * SAMPLE_RATE):int(end * SAMPLE_RATE)],
+            path_or_hf_repo=model_name,
+            condition_on_previous_text=False,
+            language=language,
+        )
+        language = output.get("language")
+        return [
+            {
+                "start": start + float(seg.get("start", 0.0)),
+                "end": start + float(seg.get("end", 0.0)),
+                "text": str(seg.get("text", "")).strip(),
+            }
+            for seg in output.get("segments", [])
+            if str(seg.get("text", "")).strip()
+        ]
+
+    compact = fill_transcript_holes(transcribe_range(0.0, duration), duration, transcribe_range)
     sys.stdout.write(json.dumps(compact))
 
 

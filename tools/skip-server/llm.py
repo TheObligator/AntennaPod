@@ -15,6 +15,11 @@ SYSTEM_PROMPT = (
     "the RSS transcript are very likely dynamically inserted ads. "
     "Be conservative: never mark genuine podcast discussion, interviews, news, or casual mentions of brands "
     "that are part of the show topic. "
+    "Ads usually run back to back in breaks at the start, middle and end of the episode. "
+    "Report every ad in a break as its own entry, even when several different sponsors follow each other. "
+    "Each entry must cover the whole ad: startMs is the start of its first transcript line "
+    "(such as \"is sponsored by\") and endMs is the end of its last line, including the call to action, "
+    "URL and legal disclaimer, right before the next ad or the show resumes. "
     "Return ONLY valid JSON with the shape: "
     '{"skips": [{"startMs": 12000, "endMs": 68000, "label": "sponsor", "summary": "Short brand or ad note"}]}. '
     'Valid labels are "sponsor", "ad", "promo", "intro", "outro". '
