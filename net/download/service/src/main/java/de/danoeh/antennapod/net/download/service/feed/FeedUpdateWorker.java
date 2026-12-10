@@ -11,12 +11,14 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.work.ForegroundInfo;
+import androidx.work.ListenableWorker;
 import androidx.work.WorkManager;
 import java.util.concurrent.TimeUnit;
-import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.MoreExecutors;
 import de.danoeh.antennapod.net.download.service.R;
 import de.danoeh.antennapod.net.download.service.feed.local.LocalFeedUpdater;
 import de.danoeh.antennapod.net.download.service.feed.remote.DefaultDownloaderFactory;
@@ -46,12 +48,16 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class FeedUpdateWorker extends Worker {
+public class FeedUpdateWorker extends ListenableWorker {
     private static final String TAG = "FeedUpdateWorker";
     private static final long JOB_SCHEDULE_TIME_VARIATION = TimeUnit.MINUTES.toMillis(15);
+    private static final ListeningExecutorService WORKER_EXECUTOR =
+            MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
 
     private final NewEpisodesNotification newEpisodesNotification;
     private final NotificationManagerCompat notificationManager;
+    @Nullable
+    private volatile ListenableFuture<Result> activeWorkFuture;
 
     public FeedUpdateWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -59,9 +65,25 @@ public class FeedUpdateWorker extends Worker {
         notificationManager = NotificationManagerCompat.from(context);
     }
 
-    @Override
     @NonNull
-    public Result doWork() {
+    @Override
+    public ListenableFuture<Result> startWork() {
+        ListenableFuture<Result> future = WORKER_EXECUTOR.submit(this::doWork);
+        activeWorkFuture = future;
+        return future;
+    }
+
+    @Override
+    public void onStopped() {
+        super.onStopped();
+        ListenableFuture<Result> future = activeWorkFuture;
+        if (future != null) {
+            future.cancel(true);
+        }
+    }
+
+    @NonNull
+    private Result doWork() {
         newEpisodesNotification.loadCountersBeforeRefresh();
 
         List<Feed> toUpdate;
