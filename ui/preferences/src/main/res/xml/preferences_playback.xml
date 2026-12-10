@@ -92,4 +92,30 @@
                 android:summary="@string/pref_skip_keeps_episodes_sum"
                 android:title="@string/pref_skip_keeps_episodes_title"/>
     </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/pref_ai_skip_category">
+        <SwitchPreferenceCompat
+                android:defaultValue="false"
+                android:enabled="true"
+                android:key="prefAiSkipEnabled"
+                android:summary="@string/pref_ai_skip_enabled_sum"
+                android:title="@string/pref_ai_skip_enabled_title"/>
+        <Preference
+                android:key="prefAiSkipServerLauncher"
+                android:title="@string/pref_ai_skip_server_title"/>
+        <SwitchPreferenceCompat
+                android:defaultValue="false"
+                android:enabled="true"
+                android:dependency="prefAiSkipEnabled"
+                android:key="prefAiSkipWifiOnly"
+                android:summary="@string/pref_ai_skip_wifi_only_sum"
+                android:title="@string/pref_ai_skip_wifi_only_title"/>
+        <SwitchPreferenceCompat
+                android:defaultValue="true"
+                android:enabled="true"
+                android:dependency="prefAiSkipEnabled"
+                android:key="prefAiSkipSaveTranscript"
+                android:summary="@string/pref_ai_skip_save_transcript_sum"
+                android:title="@string/pref_ai_skip_save_transcript_title"/>
+    </PreferenceCategory>
 </PreferenceScreen>

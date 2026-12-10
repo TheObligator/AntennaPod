@@ -33,3 +33,7 @@ gradle.properties
 .kotlin
 .claude
 .cursor
+tools/skip-server/.env
+tools/skip-server/.venv/
+tools/skip-server/__pycache__/
+tools/skip-server/work/

@@ -73,7 +73,10 @@ public class TranscriptUtils {
                 if (transcriptFile.exists()) {
                     String t = FileUtils.readFileToString(transcriptFile, (String) null);
                     if (StringUtils.isNotEmpty(t)) {
-                        media.setTranscript(TranscriptParser.parse(t, transcriptType));
+                        String effectiveType = StringUtils.isNotEmpty(transcriptType)
+                                ? transcriptType
+                                : inferTranscriptType(t);
+                        media.setTranscript(TranscriptParser.parse(t, effectiveType));
                         return media.getTranscript();
                     }
                 }
@@ -83,11 +86,39 @@ public class TranscriptUtils {
         }
 
         String transcriptUrl = media.getItem().getTranscriptUrl();
+        if (StringUtils.isEmpty(transcriptUrl)) {
+            if (media.getTranscriptFileUrl() != null) {
+                File transcriptFile = new File(media.getTranscriptFileUrl());
+                try {
+                    if (transcriptFile.exists()) {
+                        String t = FileUtils.readFileToString(transcriptFile, (String) null);
+                        if (StringUtils.isNotEmpty(t)) {
+                            media.setTranscript(TranscriptParser.parse(t, inferTranscriptType(t)));
+                            return media.getTranscript();
+                        }
+                    }
+                } catch (IOException e) {
+                    e.printStackTrace();
+                }
+            }
+            return null;
+        }
         String t = TranscriptUtils.loadTranscriptFromUrl(transcriptUrl, forceRefresh);
         if (StringUtils.isNotEmpty(t)) {
             return TranscriptParser.parse(t, transcriptType);
         }
         return null;
+    }
+
+    private static String inferTranscriptType(String content) {
+        String trimmed = content.trim();
+        if (trimmed.startsWith("WEBVTT")) {
+            return "text/vtt";
+        }
+        if (trimmed.startsWith("{")) {
+            return "application/json";
+        }
+        return "application/srt";
     }
 
     public static void storeTranscript(FeedMedia media, String transcript) {

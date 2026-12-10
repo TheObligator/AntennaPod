@@ -505,6 +505,13 @@ public class FeedMedia implements Playable {
         return getLocalFileUrl() + ".transcript";
     }
 
+    public String getSkipSegmentsFileUrl() {
+        if (getLocalFileUrl() == null || getLocalFileUrl().startsWith("content://")) {
+            return null;
+        }
+        return getLocalFileUrl() + ".skips.json";
+    }
+
     public void setTranscript(Transcript t) {
         if (item == null)  {
             return;
@@ -520,9 +527,10 @@ public class FeedMedia implements Playable {
     }
 
     public Boolean hasTranscript() {
-        if (item == null)  {
-            return false;
+        if (item != null && item.hasTranscript()) {
+            return true;
         }
-        return item.hasTranscript();
+        String transcriptFileUrl = getTranscriptFileUrl();
+        return transcriptFileUrl != null && new File(transcriptFileUrl).exists();
     }
 }

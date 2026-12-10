@@ -135,6 +135,12 @@ public class DBWriter {
                     Log.d(TAG, "Deletion of transcript file failed.");
                 }
             }
+            if (media.getSkipSegmentsFileUrl() != null) {
+                File skipFile = new File(media.getSkipSegmentsFileUrl());
+                if (skipFile.exists() && !skipFile.delete()) {
+                    Log.d(TAG, "Deletion of skip segments file failed.");
+                }
+            }
 
             // delete downloaded media file
             File mediaFile = new File(media.getLocalFileUrl());

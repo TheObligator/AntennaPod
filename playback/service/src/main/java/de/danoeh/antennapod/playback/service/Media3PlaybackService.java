@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.PlayerErrorEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.StreamingConfirmationEvent;
 import de.danoeh.antennapod.event.settings.VolumeAdaptionChangedEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
@@ -41,6 +42,8 @@ import de.danoeh.antennapod.model.feed.Chapter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
+import de.danoeh.antennapod.model.feed.SkipSegment;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.feed.VolumeAdaptionSetting;
 import de.danoeh.antennapod.net.common.NetworkUtils;
 import de.danoeh.antennapod.net.sync.serviceinterface.SynchronizationQueue;
@@ -48,6 +51,7 @@ import de.danoeh.antennapod.playback.base.MediaItemAdapter;
 import de.danoeh.antennapod.playback.base.PlayerStatus;
 import de.danoeh.antennapod.playback.base.RewindAfterPauseUtils;
 import de.danoeh.antennapod.playback.cast.CastPlayerWrapper;
+import de.danoeh.antennapod.playback.service.internal.AiSkipController;
 import de.danoeh.antennapod.playback.service.internal.ExoPlayerUtils;
 import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
 import de.danoeh.antennapod.playback.service.internal.PlayableUtils;
@@ -93,6 +97,8 @@ public class Media3PlaybackService extends MediaLibraryService {
     private Disposable mediaLoaderDisposable;
     private Disposable positionObserverDisposable;
     private Disposable queueLoaderDisposable;
+    private Disposable skipSegmentsLoaderDisposable;
+    private final AiSkipController aiSkipController = new AiSkipController();
     private long lastPositionSaveTime = 0;
     private String playedMediaId = null;
     private int playbackStartPosition = -1;
@@ -485,6 +491,11 @@ public class Media3PlaybackService extends MediaLibraryService {
             queueLoaderDisposable.dispose();
             queueLoaderDisposable = null;
         }
+        if (skipSegmentsLoaderDisposable != null) {
+            skipSegmentsLoaderDisposable.dispose();
+            skipSegmentsLoaderDisposable = null;
+        }
+        aiSkipController.clear();
         saveCurrentPosition();
         if (loudnessEnhancer != null) {
             loudnessEnhancer.release();
@@ -531,6 +542,17 @@ public class Media3PlaybackService extends MediaLibraryService {
                                 }
                                 if (SkipUtils.skipEndingIfNecessary(this, currentPlayable, position, duration, speed)) {
                                     player.seekTo(player.getDuration());
+                                } else {
+                                    SkipSegment skipSegment = aiSkipController.findSegmentToSkip(position, duration);
+                                    if (skipSegment != null) {
+                                        long targetPos = Math.min(skipSegment.getEndMs(), duration);
+                                        player.seekTo(targetPos);
+                                        int skippedSeconds = Math.max(
+                                                1, (int) Math.round((targetPos - position) / 1000.0));
+                                        EventBus.getDefault().post(new MessageEvent(
+                                                getString(R.string.ai_skip_skipped_snackbar,
+                                                        skipSegment.getLabel(), skippedSeconds)));
+                                    }
                                 }
                             }
                         }, error -> Log.e(TAG, "Position observer error", error));
@@ -603,6 +625,7 @@ public class Media3PlaybackService extends MediaLibraryService {
     @OptIn(markerClass = UnstableApi.class)
     private void switchToPlayable(FeedMedia media) {
         currentPlayable = media;
+        loadSkipSegments(media);
         playbackStartPosition = Math.max(currentPlayable.getPosition(), 0);
         playedDurationCountedUntil = playbackStartPosition;
 
@@ -966,6 +989,27 @@ public class Media3PlaybackService extends MediaLibraryService {
             PlaybackPreferences.writeNoMediaPlaying();
             EventBus.getDefault().post(new PlayerStatusEvent());
         }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    @SuppressWarnings("unused")
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (currentPlayable != null && currentPlayable.getId() == event.mediaId) {
+            loadSkipSegments(currentPlayable);
+        }
+    }
+
+    private void loadSkipSegments(@NonNull FeedMedia media) {
+        if (skipSegmentsLoaderDisposable != null) {
+            skipSegmentsLoaderDisposable.dispose();
+        }
+        long mediaId = media.getId();
+        skipSegmentsLoaderDisposable = Single.fromCallable(() -> SkipSegmentStorage.load(media))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                        segments -> aiSkipController.setSegments(mediaId, segments),
+                        error -> Log.e(TAG, "Failed to load skip segments", error));
     }
 
     private void initLoudnessEnhancer(int audioSessionId) {
