@@ -1,6 +1,7 @@
 package de.danoeh.antennapod.ui.episodeslist;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.text.Layout;
 import android.text.format.Formatter;
 import android.util.Log;
@@ -12,6 +13,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.cardview.widget.CardView;
+import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 
@@ -24,6 +26,7 @@ import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.ui.common.DateFormatter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.playback.MediaType;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
@@ -32,6 +35,7 @@ import de.danoeh.antennapod.ui.common.Converter;
 import de.danoeh.antennapod.net.common.NetworkUtils;
 import de.danoeh.antennapod.model.playback.Playable;
 import de.danoeh.antennapod.ui.common.CircularProgressBar;
+import de.danoeh.antennapod.ui.common.ThemeUtils;
 import de.danoeh.antennapod.ui.episodes.ImageResourceUtils;
 
 /**
@@ -50,8 +54,10 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
     private final TextView duration;
     private final TextView size;
     private final TextView separatorSkip;
+    private final ProgressBar progressSkipParsing;
     private final ImageView ivSkipParsed;
     private final TextView txtvSkipCount;
+    private final ColorStateList defaultSkipTextColor;
     public final ImageView isInbox;
     public final ImageView isInQueue;
     private final ImageView isVideo;
@@ -86,8 +92,10 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         isFavorite = itemView.findViewById(R.id.isFavorite);
         size = itemView.findViewById(R.id.size);
         separatorSkip = itemView.findViewById(R.id.separatorSkip);
+        progressSkipParsing = itemView.findViewById(R.id.progressSkipParsing);
         ivSkipParsed = itemView.findViewById(R.id.ivSkipParsed);
         txtvSkipCount = itemView.findViewById(R.id.txtvSkipCount);
+        defaultSkipTextColor = txtvSkipCount.getTextColors();
         separatorIcons = itemView.findViewById(R.id.separatorIcons);
         secondaryActionProgress = itemView.findViewById(R.id.secondaryActionProgress);
         secondaryActionButton = itemView.findViewById(R.id.secondaryActionButton);
@@ -127,6 +135,7 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
             duration.setVisibility(View.GONE);
             position.setVisibility(View.GONE);
             separatorSkip.setVisibility(View.GONE);
+            progressSkipParsing.setVisibility(View.GONE);
             ivSkipParsed.setVisibility(View.GONE);
             txtvSkipCount.setVisibility(View.GONE);
             itemView.setActivated(false);
@@ -202,15 +211,43 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
             size.setText("");
         }
 
-        int skipCount = SkipSegmentStorage.getSkipSegmentCount(media);
-        if (skipCount >= 0) {
+        SkipAnalysisStatus skipStatus = SkipSegmentStorage.getStatus(media);
+        if (skipStatus.isInProgress()) {
             separatorSkip.setVisibility(View.VISIBLE);
-            ivSkipParsed.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.VISIBLE);
+            ivSkipParsed.setVisibility(View.GONE);
             txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            txtvSkipCount.setText(skipStatus.getState() == SkipAnalysisStatus.State.QUEUED
+                    ? R.string.ai_skip_status_queued_short
+                    : R.string.ai_skip_status_parsing_short);
+        } else if (skipStatus.isFailed()) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_error);
+            int errorColor = ThemeUtils.getColorFromAttr(activity, R.attr.icon_red);
+            ImageViewCompat.setImageTintList(ivSkipParsed, ColorStateList.valueOf(errorColor));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(errorColor);
+            txtvSkipCount.setText(skipStatus.isTimedOut()
+                    ? R.string.ai_skip_status_timed_out_short
+                    : R.string.ai_skip_status_failed_short);
+        } else if (skipStatus.isParsed()) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_check);
+            ImageViewCompat.setImageTintList(ivSkipParsed,
+                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(activity, R.attr.icon_green)));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            int skipCount = skipStatus.getSegmentCount();
             txtvSkipCount.setText(activity.getResources().getQuantityString(
                     R.plurals.ai_skip_ads_count, skipCount, skipCount));
         } else {
             separatorSkip.setVisibility(View.GONE);
+            progressSkipParsing.setVisibility(View.GONE);
             ivSkipParsed.setVisibility(View.GONE);
             txtvSkipCount.setVisibility(View.GONE);
         }
@@ -235,6 +272,7 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         dragHandle.setVisibility(View.GONE);
         size.setText("");
         separatorSkip.setVisibility(View.GONE);
+        progressSkipParsing.setVisibility(View.GONE);
         ivSkipParsed.setVisibility(View.GONE);
         txtvSkipCount.setVisibility(View.GONE);
         itemView.setActivated(false);

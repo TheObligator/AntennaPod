@@ -126,6 +126,24 @@ def extract_json_object(content: str) -> Dict[str, Any]:
     return json.loads(text)
 
 
+def _raise_for_provider_error(provider: str, response: Any) -> None:
+    if response.is_success:
+        return
+    detail = ""
+    try:
+        payload = response.json()
+        err = payload.get("error")
+        if isinstance(err, dict):
+            detail = str(err.get("message") or err.get("code") or "").strip()
+        elif isinstance(err, str):
+            detail = err.strip()
+    except Exception:
+        detail = response.text.strip()[:200]
+    if detail:
+        raise RuntimeError(f"{provider} HTTP {response.status_code}: {detail}")
+    response.raise_for_status()
+
+
 def _call_openai(settings: Settings, user_prompt: str) -> Dict[str, Any]:
     import httpx
 
@@ -145,7 +163,7 @@ def _call_openai(settings: Settings, user_prompt: str) -> Dict[str, Any]:
     }
     with httpx.Client(timeout=120.0) as client:
         response = client.post("https://api.openai.com/v1/chat/completions", headers=headers, json=body)
-        response.raise_for_status()
+        _raise_for_provider_error("OpenAI", response)
         data = response.json()
     content = data["choices"][0]["message"]["content"]
     return extract_json_object(content)
@@ -171,7 +189,7 @@ def _call_gemini(settings: Settings, user_prompt: str) -> Dict[str, Any]:
     }
     with httpx.Client(timeout=120.0) as client:
         response = client.post(url, headers=headers, json=body)
-        response.raise_for_status()
+        _raise_for_provider_error("Gemini", response)
         data = response.json()
     content = data["candidates"][0]["content"]["parts"][0]["text"]
     return extract_json_object(content)

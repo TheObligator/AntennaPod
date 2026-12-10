@@ -1094,7 +1094,19 @@
     </plurals>
     <string name="ai_skip_parse_now_label">Parse ads now</string>
     <string name="ai_skip_reparse_now_label">Re-parse ads now</string>
+    <string name="ai_skip_retry_parse_label">Retry ad parsing</string>
     <string name="ai_skip_parse_now_queued">Queued for immediate ad parsing</string>
     <string name="ai_skip_analyzing_notification">Analyzing episode for ads</string>
     <string name="ai_skip_seek_label">Skipped: %1$s</string>
+    <string name="ai_skip_status_queued_short">Ad parse queued</string>
+    <string name="ai_skip_status_parsing_short">Parsing ads…</string>
+    <string name="ai_skip_status_failed_short">Ad parse failed</string>
+    <string name="ai_skip_status_timed_out_short">Ad parse timed out</string>
+    <string name="ai_skip_status_queued_detail">Queued for ad parsing…</string>
+    <string name="ai_skip_status_uploading_detail">Uploading audio for ad parsing…</string>
+    <string name="ai_skip_status_analyzing_detail">Analyzing episode for ads…</string>
+    <string name="ai_skip_status_retrying_detail">Retrying ad parsing: %1$s</string>
+    <string name="ai_skip_status_failed_title">Ad parsing failed</string>
+    <string name="ai_skip_status_timed_out_title">Ad parsing timed out</string>
+    <string name="ai_skip_status_unknown_error">Unknown error</string>
 </resources>

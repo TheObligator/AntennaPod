@@ -13,6 +13,7 @@ import androidx.work.ForegroundInfo;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.OutOfQuotaPolicy;
+import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
@@ -20,6 +21,7 @@ import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegment;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.common.AntennapodHttpClient;
@@ -43,13 +45,22 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public class SkipAnalysisWorker extends Worker {
     private static final String TAG = "SkipAnalysisWorker";
+    public static final String WORK_TAG = "SkipAnalysis";
+    public static final String WORK_TAG_MEDIA_ID_PREFIX = "SkipAnalysisMediaId:";
+    public static final String WORK_DATA_STAGE = "stage";
+    public static final String WORK_DATA_ERROR = "error";
+    public static final String STAGE_QUEUED = "queued";
+    public static final String STAGE_UPLOADING = "uploading";
+    public static final String STAGE_ANALYZING = "analyzing";
     private static final String WORK_DATA_MEDIA_ID = "media_id";
     private static final String WORK_DATA_PRIORITY = "priority";
     private static final String WORK_NAME_PREFIX = "SkipAnalysis-";
@@ -82,7 +93,12 @@ public class SkipAnalysisWorker extends Worker {
                 .setInputData(new Data.Builder().putLong(WORK_DATA_MEDIA_ID, mediaId).build())
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(WORK_TAG)
+                .addTag(WORK_TAG_MEDIA_ID_PREFIX + mediaId)
                 .build();
+        if (SkipSegmentStorage.setActiveStatusIfAbsent(mediaId, SkipAnalysisStatus.queued(null, request.getId()))) {
+            EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+        }
         WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME_PREFIX + mediaId, ExistingWorkPolicy.KEEP, request);
     }
@@ -103,10 +119,42 @@ public class SkipAnalysisWorker extends Worker {
                 .setConstraints(constraints)
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(WORK_TAG)
+                .addTag(WORK_TAG_MEDIA_ID_PREFIX + mediaId)
                 .build();
+        SkipSegmentStorage.setActiveStatus(mediaId, SkipAnalysisStatus.queued(null, request.getId()));
+        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
         WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME_PREFIX + mediaId, ExistingWorkPolicy.REPLACE, request);
         return true;
+    }
+
+    public static long extractMediaId(@NonNull Set<String> tags) {
+        for (String tag : tags) {
+            if (tag.startsWith(WORK_TAG_MEDIA_ID_PREFIX)) {
+                try {
+                    return Long.parseLong(tag.substring(WORK_TAG_MEDIA_ID_PREFIX.length()));
+                } catch (NumberFormatException ignored) {
+                    return -1L;
+                }
+            }
+        }
+        return -1L;
+    }
+
+    @NonNull
+    public static SkipAnalysisStatus statusFromWorkInfo(@NonNull WorkInfo workInfo) {
+        String stage = workInfo.getProgress().getString(WORK_DATA_STAGE);
+        String error = workInfo.getProgress().getString(WORK_DATA_ERROR);
+        if (workInfo.getState() == WorkInfo.State.RUNNING) {
+            if (STAGE_ANALYZING.equals(stage)) {
+                return SkipAnalysisStatus.analyzing(workInfo.getId());
+            } else if (STAGE_QUEUED.equals(stage)) {
+                return SkipAnalysisStatus.queued(error, workInfo.getId());
+            }
+            return SkipAnalysisStatus.uploading(workInfo.getId());
+        }
+        return SkipAnalysisStatus.queued(error, workInfo.getId());
     }
 
     @NonNull
@@ -124,27 +172,35 @@ public class SkipAnalysisWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        long mediaId = getInputData().getLong(WORK_DATA_MEDIA_ID, 0L);
         boolean priority = getInputData().getBoolean(WORK_DATA_PRIORITY, false);
         if (!priority && !UserPreferences.isAiSkipEnabled()) {
+            clearActiveAndNotify(mediaId);
             return Result.success();
         }
         String baseUrl = normalizeBaseUrl(UserPreferences.getAiSkipServerUrl());
         if (baseUrl.isEmpty()) {
+            clearActiveAndNotify(mediaId);
             return Result.success();
         }
-        long mediaId = getInputData().getLong(WORK_DATA_MEDIA_ID, 0L);
         FeedMedia media = DBReader.getFeedMedia(mediaId);
         if (media == null || !media.isDownloaded() || media.getLocalFileUrl() == null) {
+            clearActiveAndNotify(mediaId);
             return Result.success();
         }
         File audioFile = new File(media.getLocalFileUrl());
         if (!audioFile.exists()) {
+            clearActiveAndNotify(mediaId);
             return Result.success();
         }
         File skipFile = SkipSegmentStorage.getSkipFile(media);
         if (skipFile == null || (!priority && skipFile.exists())) {
+            clearActiveAndNotify(mediaId);
             return Result.success();
         }
+
+        SkipSegmentStorage.clearFailure(media);
+        updateActiveStage(mediaId, SkipAnalysisStatus.uploading(getId()), STAGE_UPLOADING, null);
 
         String token = UserPreferences.getAiSkipServerToken();
         OkHttpClient client = AntennapodHttpClient.getHttpClient().newBuilder()
@@ -157,33 +213,90 @@ public class SkipAnalysisWorker extends Worker {
             String jobId = createJob(client, baseUrl, token, media, audioFile, priority);
             uploadAudioChunks(client, baseUrl, token, jobId, audioFile);
             finalizeJob(client, baseUrl, token, jobId);
-            JSONObject jobResult = pollUntilComplete(client, baseUrl, token, jobId);
-            if (jobResult == null) {
-                return retryOrFail();
-            }
+            updateActiveStage(mediaId, SkipAnalysisStatus.analyzing(getId()), STAGE_ANALYZING, null);
+            JSONObject jobResult = pollUntilComplete(client, baseUrl, token, jobId, mediaId);
             persistResult(media, skipFile, jobResult);
+            SkipSegmentStorage.clearFailure(media);
+            SkipSegmentStorage.clearActiveStatus(mediaId, getId());
             EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
             if (media.getItem() != null) {
                 EventBus.getDefault().post(new FeedItemEvent(Collections.singletonList(media.getItem()), false));
             }
             return Result.success();
+        } catch (WorkerStoppedException e) {
+            clearActiveAndNotify(mediaId);
+            return Result.retry();
         } catch (AuthException e) {
             Log.e(TAG, "Authentication failed for skip server: " + e.getMessage());
+            recordFailure(media, "Authentication failed (" + e.getMessage() + ")", false);
             return Result.failure();
         } catch (FatalServerException e) {
             Log.e(TAG, "Skip server job failed: " + e.getMessage());
+            recordFailure(media, e.getMessage(), false);
+            return Result.failure();
+        } catch (PollTimeoutException e) {
+            Log.w(TAG, "Timed out waiting for skip server on episode " + mediaId);
+            recordFailure(media, e.getMessage(), true);
             return Result.failure();
         } catch (IOException | JSONException e) {
             Log.w(TAG, "Transient error analyzing episode " + mediaId, e);
-            return retryOrFail();
+            boolean isTimeout = e instanceof SocketTimeoutException;
+            String reason = formatErrorReason(e);
+            if (getRunAttemptCount() < MAX_RETRY_ATTEMPTS) {
+                updateActiveStage(mediaId, SkipAnalysisStatus.queued(reason, getId()), STAGE_QUEUED, reason);
+                return Result.retry();
+            }
+            recordFailure(media, reason, isTimeout);
+            return Result.failure();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            clearActiveAndNotify(mediaId);
             return Result.retry();
         }
     }
 
-    private Result retryOrFail() {
-        return getRunAttemptCount() < MAX_RETRY_ATTEMPTS ? Result.retry() : Result.failure();
+    private void updateActiveStage(long mediaId, @NonNull SkipAnalysisStatus status,
+                                   @NonNull String stage, @Nullable String error) {
+        final SkipAnalysisStatus prev = SkipSegmentStorage.getActiveStatus(mediaId);
+        SkipSegmentStorage.setActiveStatus(mediaId, status);
+        Data.Builder data = new Data.Builder().putString(WORK_DATA_STAGE, stage);
+        if (StringUtils.isNotBlank(error)) {
+            data.putString(WORK_DATA_ERROR, error);
+        }
+        setProgressAsync(data.build());
+        if (!status.isSameVisualState(prev)) {
+            EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+        }
+    }
+
+    private void clearActiveAndNotify(long mediaId) {
+        if (mediaId <= 0L) {
+            return;
+        }
+        SkipSegmentStorage.clearActiveStatus(mediaId, getId());
+        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+    }
+
+    private void recordFailure(@NonNull FeedMedia media, @Nullable String reason, boolean timedOut) {
+        File statusFile = SkipSegmentStorage.getStatusFile(media);
+        if (statusFile != null) {
+            try {
+                SkipSegmentStorage.writeFailure(statusFile, reason, timedOut);
+            } catch (IOException e) {
+                Log.w(TAG, "Failed to persist skip failure status", e);
+            }
+        }
+        SkipSegmentStorage.clearActiveStatus(media.getId(), getId());
+        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(media.getId()));
+    }
+
+    @NonNull
+    private static String formatErrorReason(@NonNull Exception e) {
+        String message = e.getMessage();
+        if (StringUtils.isNotBlank(message)) {
+            return message;
+        }
+        return e.getClass().getSimpleName();
     }
 
     private String createJob(OkHttpClient client, String baseUrl, String token,
@@ -219,13 +332,13 @@ public class SkipAnalysisWorker extends Worker {
 
     private void uploadAudioChunks(OkHttpClient client, String baseUrl, String token,
                                    String jobId, File audioFile) throws IOException,
-            AuthException, FatalServerException {
+            AuthException, FatalServerException, WorkerStoppedException {
         byte[] buffer = new byte[CHUNK_SIZE_BYTES];
         try (FileInputStream inputStream = new FileInputStream(audioFile)) {
             int bytesRead;
             while ((bytesRead = inputStream.read(buffer)) != -1) {
                 if (isStopped()) {
-                    throw new IOException("Worker stopped during upload");
+                    throw new WorkerStoppedException();
                 }
                 RequestBody body = RequestBody.create(buffer, MEDIA_TYPE_OCTET_STREAM, 0, bytesRead);
                 Request request = authorizedRequestBuilder(baseUrl + "/jobs/" + jobId + "/chunk", token)
@@ -248,12 +361,14 @@ public class SkipAnalysisWorker extends Worker {
         }
     }
 
-    @Nullable
-    private JSONObject pollUntilComplete(OkHttpClient client, String baseUrl, String token, String jobId)
-            throws IOException, JSONException, InterruptedException, AuthException, FatalServerException {
+    @NonNull
+    private JSONObject pollUntilComplete(OkHttpClient client, String baseUrl, String token,
+                                         String jobId, long mediaId)
+            throws IOException, JSONException, InterruptedException, AuthException,
+            FatalServerException, PollTimeoutException, WorkerStoppedException {
         for (int attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
             if (isStopped()) {
-                return null;
+                throw new WorkerStoppedException();
             }
             Request request = authorizedRequestBuilder(baseUrl + "/jobs/" + jobId, token)
                     .get()
@@ -269,10 +384,15 @@ public class SkipAnalysisWorker extends Worker {
                 if ("error".equals(status)) {
                     throw new FatalServerException(json.optString("error", "Unknown analysis error"));
                 }
+                if ("queued".equals(status)) {
+                    updateActiveStage(mediaId, SkipAnalysisStatus.queued(null, getId()), STAGE_QUEUED, null);
+                } else if ("processing".equals(status)) {
+                    updateActiveStage(mediaId, SkipAnalysisStatus.analyzing(getId()), STAGE_ANALYZING, null);
+                }
             }
             Thread.sleep(POLL_INTERVAL_MS);
         }
-        return null;
+        throw new PollTimeoutException("Timed out waiting for skip server");
     }
 
     private void persistResult(FeedMedia media, File skipFile, JSONObject jobResult)
@@ -322,13 +442,34 @@ public class SkipAnalysisWorker extends Worker {
         if (code >= 200 && code < 300) {
             return;
         }
+        String detail = extractErrorDetail(response);
+        String message = StringUtils.isNotBlank(detail) ? "HTTP " + code + ": " + detail : "HTTP " + code;
         if (code == 401 || code == 403) {
-            throw new AuthException("HTTP " + code);
+            throw new AuthException(message);
         }
         if (code >= 400 && code < 500 && code != 408 && code != 429) {
-            throw new FatalServerException("HTTP " + code);
+            throw new FatalServerException(message);
         }
-        throw new IOException("HTTP " + code);
+        throw new IOException(message);
+    }
+
+    @Nullable
+    private String extractErrorDetail(Response response) {
+        try {
+            String body = response.body() != null ? response.body().string() : "";
+            if (StringUtils.isBlank(body)) {
+                return null;
+            }
+            JSONObject json = new JSONObject(body);
+            String detail = json.optString("detail", "");
+            if (StringUtils.isNotBlank(detail)) {
+                return detail;
+            }
+            String error = json.optString("error", "");
+            return StringUtils.isNotBlank(error) ? error : null;
+        } catch (IOException | JSONException ignored) {
+            return null;
+        }
     }
 
     @NonNull
@@ -353,5 +494,14 @@ public class SkipAnalysisWorker extends Worker {
         FatalServerException(String message) {
             super(message);
         }
+    }
+
+    private static class PollTimeoutException extends Exception {
+        PollTimeoutException(String message) {
+            super(message);
+        }
+    }
+
+    private static class WorkerStoppedException extends Exception {
     }
 }

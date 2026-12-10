@@ -129,7 +129,17 @@
                     android:orientation="horizontal"
                     android:visibility="gone">
 
+                    <ProgressBar
+                        android:id="@+id/progressSkipStatus"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:layout_marginEnd="4dp"
+                        android:indeterminate="true"
+                        android:visibility="gone"
+                        style="?android:attr/progressBarStyleSmall" />
+
                     <ImageView
+                        android:id="@+id/ivSkipStatus"
                         android:layout_width="12sp"
                         android:layout_height="12sp"
                         android:layout_marginEnd="3dp"

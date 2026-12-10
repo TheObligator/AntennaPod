@@ -31,11 +31,13 @@ import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
 import de.danoeh.antennapod.event.QueueEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.model.download.DownloadResult;
 import de.danoeh.antennapod.model.feed.Feed;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
+import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
@@ -416,6 +418,20 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
             } else if (item.getFeedId() == feedID) {
                 // Filtered-out item of this feed was touched, reload all
                 updateUi();
+                return;
+            }
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (feed == null || feed.getItems() == null || adapter == null) {
+            return;
+        }
+        for (int i = 0; i < feed.getItems().size(); i++) {
+            FeedMedia media = feed.getItems().get(i).getMedia();
+            if (media != null && media.getId() == event.mediaId) {
+                adapter.notifyItemChangedCompat(i);
                 return;
             }
         }

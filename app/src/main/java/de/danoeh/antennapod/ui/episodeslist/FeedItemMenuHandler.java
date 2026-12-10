@@ -20,6 +20,7 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
 import de.danoeh.antennapod.model.feed.Feed;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
@@ -140,9 +141,16 @@ public class FeedItemMenuHandler {
         setItemVisibility(menu, R.id.transcript_item, canShowTranscript);
         setItemVisibility(menu, R.id.parse_ads_now_item, canParseAdsNow);
         if (canParseAdsNow) {
-            boolean alreadyParsed = SkipSegmentStorage.isAnalyzed(selectedItems.get(0).getMedia());
-            setItemTitle(menu, R.id.parse_ads_now_item,
-                    alreadyParsed ? R.string.ai_skip_reparse_now_label : R.string.ai_skip_parse_now_label);
+            SkipAnalysisStatus skipStatus = SkipSegmentStorage.getStatus(selectedItems.get(0).getMedia());
+            int titleRes;
+            if (skipStatus.isFailed()) {
+                titleRes = R.string.ai_skip_retry_parse_label;
+            } else if (skipStatus.isParsed()) {
+                titleRes = R.string.ai_skip_reparse_now_label;
+            } else {
+                titleRes = R.string.ai_skip_parse_now_label;
+            }
+            setItemTitle(menu, R.id.parse_ads_now_item, titleRes);
         }
 
         if (selectedItems.size() == 1 && selectedItems.get(0).getFeed().getState() == Feed.STATE_NOT_SUBSCRIBED) {

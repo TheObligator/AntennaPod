@@ -512,6 +512,13 @@ public class FeedMedia implements Playable {
         return getLocalFileUrl() + ".skips.json";
     }
 
+    public String getSkipStatusFileUrl() {
+        if (getLocalFileUrl() == null || getLocalFileUrl().startsWith("content://")) {
+            return null;
+        }
+        return getLocalFileUrl() + ".skips.status.json";
+    }
+
     public void setTranscript(Transcript t) {
         if (item == null)  {
             return;
