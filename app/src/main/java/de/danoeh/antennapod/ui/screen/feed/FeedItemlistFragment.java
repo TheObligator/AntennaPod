@@ -35,6 +35,7 @@ import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.model.download.DownloadResult;
 import de.danoeh.antennapod.model.feed.Feed;
+import de.danoeh.antennapod.model.feed.FeedDescriptionFilter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.model.feed.FeedTitleFilter;
@@ -60,6 +61,7 @@ import de.danoeh.antennapod.ui.screen.SearchFragment;
 import de.danoeh.antennapod.ui.screen.download.DownloadLogDetailsDialog;
 import de.danoeh.antennapod.ui.screen.download.DownloadLogFragment;
 import de.danoeh.antennapod.ui.screen.episode.ItemPagerFragment;
+import de.danoeh.antennapod.ui.screen.feed.preferences.FeedDescriptionFilterDialog;
 import de.danoeh.antennapod.ui.screen.feed.preferences.FeedSettingsFragment;
 import de.danoeh.antennapod.ui.screen.feed.preferences.FeedTitleFilterDialog;
 import de.danoeh.antennapod.ui.screen.subscriptions.FeedMenuHandler;
@@ -538,12 +540,14 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
             boolean hasItemFilter = feed.getItemFilter() != null && feed.getItemFilter().getValues().length > 0;
             boolean hasTitleFilter = feed.getPreferences() != null
                     && !feed.getPreferences().getTitleFilter().isEmpty();
-            if (hasItemFilter || hasTitleFilter) {
+            boolean hasDescriptionFilter = feed.getPreferences() != null
+                    && !feed.getPreferences().getDescriptionFilter().isEmpty();
+            if (hasItemFilter || hasTitleFilter || hasDescriptionFilter) {
                 viewBinding.header.txtvInformation.setText(R.string.filtered_label);
                 viewBinding.header.txtvInformation.setOnClickListener(l -> {
                     if (hasItemFilter) {
                         FeedItemFilterDialog.newInstance(feed).show(getChildFragmentManager(), null);
-                    } else {
+                    } else if (hasTitleFilter && !hasDescriptionFilter) {
                         new FeedTitleFilterDialog(requireContext(), feed.getPreferences().getTitleFilter()) {
                             @Override
                             protected void onConfirmed(FeedTitleFilter filter) {
@@ -551,6 +555,17 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
                                 DBWriter.setFeedPreferences(feed.getPreferences());
                             }
                         }.show();
+                    } else if (hasDescriptionFilter && !hasTitleFilter) {
+                        new FeedDescriptionFilterDialog(requireContext(),
+                                feed.getPreferences().getDescriptionFilter()) {
+                            @Override
+                            protected void onConfirmed(FeedDescriptionFilter filter) {
+                                feed.getPreferences().setDescriptionFilter(filter);
+                                DBWriter.setFeedPreferences(feed.getPreferences());
+                            }
+                        }.show();
+                    } else if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).loadChildFragment(FeedSettingsFragment.newInstance(feed));
                     }
                 });
                 viewBinding.header.txtvInformation.setVisibility(View.VISIBLE);

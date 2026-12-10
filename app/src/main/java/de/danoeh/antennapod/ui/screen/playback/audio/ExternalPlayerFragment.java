@@ -1,6 +1,7 @@
 package de.danoeh.antennapod.ui.screen.playback.audio;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -10,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.RequestOptions;
@@ -18,8 +20,12 @@ import de.danoeh.antennapod.BuildConfig;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
+import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.playback.MediaType;
 import de.danoeh.antennapod.model.playback.Playable;
 import de.danoeh.antennapod.playback.service.PlaybackController;
@@ -28,6 +34,7 @@ import de.danoeh.antennapod.playback.service.PlaybackServiceStarter;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
 import de.danoeh.antennapod.ui.appstartintent.MediaButtonStarter;
+import de.danoeh.antennapod.ui.common.ThemeUtils;
 import de.danoeh.antennapod.ui.episodes.ImageResourceUtils;
 import de.danoeh.antennapod.ui.screen.playback.PlayButton;
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
@@ -48,6 +55,11 @@ public class ExternalPlayerFragment extends Fragment {
     private TextView txtvTitle;
     private PlayButton butPlay;
     private TextView feedName;
+    private TextView separatorSkip;
+    private ProgressBar progressSkipParsing;
+    private ImageView ivSkipParsed;
+    private TextView txtvSkipCount;
+    private ColorStateList defaultSkipTextColor;
     private ProgressBar progressBar;
     private Disposable disposable;
     private Playable currentMedia;
@@ -64,6 +76,11 @@ public class ExternalPlayerFragment extends Fragment {
         txtvTitle = root.findViewById(R.id.txtvTitle);
         butPlay = root.findViewById(R.id.butPlay);
         feedName = root.findViewById(R.id.txtvAuthor);
+        separatorSkip = root.findViewById(R.id.separatorSkip);
+        progressSkipParsing = root.findViewById(R.id.progressSkipParsing);
+        ivSkipParsed = root.findViewById(R.id.ivSkipParsed);
+        txtvSkipCount = root.findViewById(R.id.txtvSkipCount);
+        defaultSkipTextColor = txtvSkipCount.getTextColors();
         progressBar = root.findViewById(R.id.episodeProgress);
 
         root.findViewById(R.id.fragmentLayout).setOnClickListener(v -> {
@@ -115,6 +132,13 @@ public class ExternalPlayerFragment extends Fragment {
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (currentMedia instanceof FeedMedia && ((FeedMedia) currentMedia).getId() == event.mediaId) {
+            updateSkipStatusUi((FeedMedia) currentMedia);
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
     public void onPositionObserverUpdate(PlaybackPositionEvent event) {
         if (event.getPosition() == Playable.INVALID_TIME || event.getDuration() == Playable.INVALID_TIME) {
             return;
@@ -161,6 +185,7 @@ public class ExternalPlayerFragment extends Fragment {
         ((MainActivity) getActivity()).setPlayerVisible(true);
         txtvTitle.setText(media.getEpisodeTitle());
         feedName.setText(media.getFeedTitle());
+        updateSkipStatusUi(media instanceof FeedMedia ? (FeedMedia) media : null);
         onPositionObserverUpdate(new PlaybackPositionEvent(media.getPosition(), media.getDuration()));
         boolean isPlaying = PlaybackService.isRunning
                 && PlaybackPreferences.getCurrentPlayerStatus() == PlaybackPreferences.PLAYER_STATUS_PLAYING;
@@ -187,6 +212,52 @@ public class ExternalPlayerFragment extends Fragment {
         } else {
             butPlay.setVisibility(View.VISIBLE);
             ((MainActivity) getActivity()).getBottomSheet().setLocked(false);
+        }
+    }
+
+    private void updateSkipStatusUi(FeedMedia media) {
+        if (getContext() == null) {
+            return;
+        }
+        SkipAnalysisStatus skipStatus = SkipSegmentStorage.getStatus(media);
+        if (skipStatus.isInProgress()) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.VISIBLE);
+            ivSkipParsed.setVisibility(View.GONE);
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            txtvSkipCount.setText(skipStatus.getState() == SkipAnalysisStatus.State.QUEUED
+                    ? R.string.ai_skip_status_queued_short
+                    : R.string.ai_skip_status_parsing_short);
+        } else if (skipStatus.isFailed()) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_error);
+            int errorColor = ThemeUtils.getColorFromAttr(getContext(), R.attr.icon_red);
+            ImageViewCompat.setImageTintList(ivSkipParsed, ColorStateList.valueOf(errorColor));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(errorColor);
+            txtvSkipCount.setText(skipStatus.isTimedOut()
+                    ? R.string.ai_skip_status_timed_out_short
+                    : R.string.ai_skip_status_failed_short);
+        } else if (skipStatus.isParsed()) {
+            separatorSkip.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_check);
+            ImageViewCompat.setImageTintList(ivSkipParsed,
+                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(getContext(), R.attr.icon_green)));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            int skipCount = skipStatus.getSegmentCount();
+            txtvSkipCount.setText(getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_count, skipCount, skipCount));
+        } else {
+            separatorSkip.setVisibility(View.GONE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.GONE);
+            txtvSkipCount.setVisibility(View.GONE);
         }
     }
 }

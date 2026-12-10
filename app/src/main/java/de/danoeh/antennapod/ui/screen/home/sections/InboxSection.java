@@ -25,8 +25,10 @@ import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.event.EpisodeDownloadEvent;
 import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.FeedListUpdateEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
+import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.MenuItemUtils;
@@ -106,6 +108,20 @@ public class InboxSection extends HomeSection {
             int pos = EpisodeDownloadEvent.indexOfItemWithDownloadUrl(items, downloadUrl);
             if (pos >= 0) {
                 adapter.notifyItemChangedCompat(pos);
+            }
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (items == null || adapter == null) {
+            return;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            FeedMedia media = items.get(i).getMedia();
+            if (media != null && media.getId() == event.mediaId) {
+                adapter.notifyItemChangedCompat(i);
+                return;
             }
         }
     }

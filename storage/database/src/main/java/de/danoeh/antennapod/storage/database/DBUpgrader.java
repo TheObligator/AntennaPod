@@ -361,6 +361,12 @@ class DBUpgrader {
             db.execSQL("ALTER TABLE " + PodDBAdapter.TABLE_NAME_FEEDS
                     + " ADD COLUMN " + PodDBAdapter.KEY_TITLE_FILTER_EXCLUDE + " TEXT DEFAULT ''");
         }
+        if (oldVersion < 3130000) {
+            db.execSQL("ALTER TABLE " + PodDBAdapter.TABLE_NAME_FEEDS
+                    + " ADD COLUMN " + PodDBAdapter.KEY_DESCRIPTION_FILTER_INCLUDE + " TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE " + PodDBAdapter.TABLE_NAME_FEEDS
+                    + " ADD COLUMN " + PodDBAdapter.KEY_DESCRIPTION_FILTER_EXCLUDE + " TEXT DEFAULT ''");
+        }
     }
 
 }

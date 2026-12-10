@@ -1,6 +1,7 @@
 package de.danoeh.antennapod.ui.episodeslist;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -8,6 +9,7 @@ import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.cardview.widget.CardView;
+import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.ui.CoverLoader;
@@ -17,6 +19,8 @@ import de.danoeh.antennapod.playback.service.PlaybackStatus;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.ui.common.CircularProgressBar;
 import de.danoeh.antennapod.ui.common.SquareImageView;
@@ -32,6 +36,11 @@ public class HorizontalItemViewHolder extends RecyclerView.ViewHolder {
     private final ProgressBar progressBar;
     private final CircularProgressBar circularProgressBar;
     private final View progressBarReplacementSpacer;
+    private final View skipStatusBadge;
+    private final ProgressBar progressSkipParsing;
+    private final ImageView ivSkipParsed;
+    private final TextView txtvSkipCount;
+    private final ColorStateList defaultSkipTextColor;
 
     private final Activity activity;
     private FeedItem item;
@@ -48,6 +57,11 @@ public class HorizontalItemViewHolder extends RecyclerView.ViewHolder {
         circularProgressBar = itemView.findViewById(R.id.circularProgressBar);
         progressBar = itemView.findViewById(R.id.progressBar);
         progressBarReplacementSpacer = itemView.findViewById(R.id.progressBarReplacementSpacer);
+        skipStatusBadge = itemView.findViewById(R.id.skipStatusBadge);
+        progressSkipParsing = itemView.findViewById(R.id.progressSkipParsing);
+        ivSkipParsed = itemView.findViewById(R.id.ivSkipParsed);
+        txtvSkipCount = itemView.findViewById(R.id.txtvSkipCount);
+        defaultSkipTextColor = txtvSkipCount.getTextColors();
         itemView.setTag(this);
     }
 
@@ -72,6 +86,7 @@ public class HorizontalItemViewHolder extends RecyclerView.ViewHolder {
         if (media == null) {
             circularProgressBar.setPercentage(0, item);
             setProgressBar(false, 0);
+            hideSkipBadge();
         } else {
             if (PlaybackStatus.isCurrentlyPlaying(media)) {
                 card.setCardBackgroundColor(ThemeUtils.getColorFromAttr(activity, R.attr.colorSecondaryContainer));
@@ -95,7 +110,55 @@ public class HorizontalItemViewHolder extends RecyclerView.ViewHolder {
                 circularProgressBar.setPercentage(0, item); // Animate X% -> 0%
                 circularProgressBar.setIndeterminate(false);
             }
+            bindSkipStatus(media);
         }
+    }
+
+    private void bindSkipStatus(FeedMedia media) {
+        SkipAnalysisStatus skipStatus = SkipSegmentStorage.getStatus(media);
+        if (skipStatus.isInProgress()) {
+            skipStatusBadge.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.VISIBLE);
+            ivSkipParsed.setVisibility(View.GONE);
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            txtvSkipCount.setText(skipStatus.getState() == SkipAnalysisStatus.State.QUEUED
+                    ? R.string.ai_skip_status_queued_short
+                    : R.string.ai_skip_status_parsing_short);
+        } else if (skipStatus.isFailed()) {
+            skipStatusBadge.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_error);
+            int errorColor = ThemeUtils.getColorFromAttr(activity, R.attr.icon_red);
+            ImageViewCompat.setImageTintList(ivSkipParsed, ColorStateList.valueOf(errorColor));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(errorColor);
+            txtvSkipCount.setText(skipStatus.isTimedOut()
+                    ? R.string.ai_skip_status_timed_out_short
+                    : R.string.ai_skip_status_failed_short);
+        } else if (skipStatus.isParsed()) {
+            skipStatusBadge.setVisibility(View.VISIBLE);
+            progressSkipParsing.setVisibility(View.GONE);
+            ivSkipParsed.setVisibility(View.VISIBLE);
+            ivSkipParsed.setImageResource(R.drawable.ic_check);
+            ImageViewCompat.setImageTintList(ivSkipParsed,
+                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(activity, R.attr.icon_green)));
+            txtvSkipCount.setVisibility(View.VISIBLE);
+            txtvSkipCount.setTextColor(defaultSkipTextColor);
+            int skipCount = skipStatus.getSegmentCount();
+            txtvSkipCount.setText(activity.getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_count, skipCount, skipCount));
+        } else {
+            hideSkipBadge();
+        }
+    }
+
+    private void hideSkipBadge() {
+        skipStatusBadge.setVisibility(View.GONE);
+        progressSkipParsing.setVisibility(View.GONE);
+        ivSkipParsed.setVisibility(View.GONE);
+        txtvSkipCount.setVisibility(View.GONE);
     }
 
     public void bindDummy() {
@@ -110,6 +173,7 @@ public class HorizontalItemViewHolder extends RecyclerView.ViewHolder {
         circularProgressBar.setPercentage(0, null);
         circularProgressBar.setIndeterminate(false);
         setProgressBar(true, 50);
+        hideSkipBadge();
     }
 
     public boolean isCurrentlyPlayingItem() {

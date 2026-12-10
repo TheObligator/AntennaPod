@@ -19,9 +19,11 @@ import de.danoeh.antennapod.event.EpisodeDownloadEvent;
 import de.danoeh.antennapod.event.FeedItemEvent;
 import de.danoeh.antennapod.event.PlayerStatusEvent;
 import de.danoeh.antennapod.event.QueueEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.ui.screen.queue.QueueFragment;
 import de.danoeh.antennapod.model.feed.FeedItem;
+import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.ui.screen.home.HomeSection;
 import de.danoeh.antennapod.ui.episodeslist.HorizontalItemViewHolder;
 import io.reactivex.rxjava3.core.Observable;
@@ -115,6 +117,20 @@ public class QueueSection extends HomeSection {
             int pos = EpisodeDownloadEvent.indexOfItemWithDownloadUrl(queue, downloadUrl);
             if (pos >= 0) {
                 listAdapter.notifyItemChangedCompat(pos);
+            }
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        if (queue == null || listAdapter == null) {
+            return;
+        }
+        for (int i = 0; i < queue.size(); i++) {
+            FeedMedia media = queue.get(i).getMedia();
+            if (media != null && media.getId() == event.mediaId) {
+                listAdapter.notifyItemChangedCompat(i);
+                return;
             }
         }
     }

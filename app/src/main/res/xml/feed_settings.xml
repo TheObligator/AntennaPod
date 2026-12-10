@@ -23,6 +23,12 @@
             android:summary="@string/feed_title_filter_summary"
             android:title="@string/feed_title_filter_label" />
 
+        <Preference
+            android:icon="@drawable/ic_filter"
+            android:key="feedDescriptionFilter"
+            android:summary="@string/feed_description_filter_summary"
+            android:title="@string/feed_description_filter_label" />
+
     </PreferenceCategory>
 
     <PreferenceCategory

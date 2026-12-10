@@ -1135,4 +1135,8 @@
     <string name="feed_title_filter_summary_include">Must contain: %1$s</string>
     <string name="feed_title_filter_summary_exclude">Hide: %1$s</string>
     <string name="feed_title_filter_summary_both">Must contain: %1$s · Hide: %2$s</string>
+    <string name="feed_description_filter_label">Description filter</string>
+    <string name="feed_description_filter_summary">Hide or require episodes based on words or phrases in their description</string>
+    <string name="feed_description_filter_exclude_hint">Word or phrase to hide, e.g. #shorts</string>
+    <string name="feed_description_filter_include_hint">Word or phrase required in description</string>
 </resources>

@@ -43,15 +43,66 @@
                 style="@style/Base.TextAppearance.AppCompat.Body1"
                 tools:text="Episode title that is too long and will cause the text to wrap" />
 
-            <TextView
-                android:id="@+id/txtvAuthor"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="?android:attr/textColorSecondary"
-                android:ellipsize="end"
-                android:maxLines="1"
-                style="@style/TextAppearance.AppCompat.Body1"
-                tools:text="Episode author that is too long and will cause the text to wrap" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/txtvAuthor"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?android:attr/textColorSecondary"
+                    style="@style/TextAppearance.AppCompat.Body1"
+                    tools:text="Episode author that is too long and will cause the text to wrap" />
+
+                <TextView
+                    android:id="@+id/separatorSkip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:importantForAccessibility="no"
+                    android:text="·"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:visibility="gone"
+                    style="@style/TextAppearance.AppCompat.Body1" />
+
+                <ProgressBar
+                    android:id="@+id/progressSkipParsing"
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:layout_marginEnd="3dp"
+                    android:indeterminate="true"
+                    android:visibility="gone"
+                    style="?android:attr/progressBarStyleSmall" />
+
+                <ImageView
+                    android:id="@+id/ivSkipParsed"
+                    android:layout_width="12sp"
+                    android:layout_height="12sp"
+                    android:layout_marginEnd="2dp"
+                    android:contentDescription="@string/ai_skip_parsed_label"
+                    android:visibility="gone"
+                    app:srcCompat="@drawable/ic_check"
+                    app:tint="?attr/icon_green" />
+
+                <TextView
+                    android:id="@+id/txtvSkipCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:visibility="gone"
+                    style="@style/TextAppearance.AppCompat.Body1"
+                    tools:text="3 ads" />
+
+            </LinearLayout>
 
         </LinearLayout>
 
