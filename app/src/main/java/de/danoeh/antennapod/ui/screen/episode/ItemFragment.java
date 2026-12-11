@@ -432,17 +432,29 @@ public class ItemFragment extends Fragment {
             viewBinding.parseAdsNowLabel.setVisibility(canParse ? View.VISIBLE : View.GONE);
         } else if (skipStatus.isParsed()) {
             viewBinding.skipTimelineContainer.setVisibility(View.VISIBLE);
-            viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
             viewBinding.progressSkipStatus.setVisibility(View.GONE);
             viewBinding.ivSkipStatus.setVisibility(View.VISIBLE);
-            viewBinding.ivSkipStatus.setImageResource(R.drawable.ic_check);
-            ImageViewCompat.setImageTintList(viewBinding.ivSkipStatus,
-                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
-            viewBinding.txtvSkipStatus.setTextColor(defaultSkipStatusColor);
             viewBinding.txtvSkipErrorDetail.setVisibility(View.GONE);
             int count = skipSegments.size();
-            viewBinding.txtvSkipStatus.setText(getResources().getQuantityString(
-                    R.plurals.ai_skip_ads_skipped_count, count, count));
+            String countText = getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_skipped_count, count, count);
+            if (skipStatus.isOutdated()) {
+                viewBinding.ivSkipStatus.setImageResource(R.drawable.ic_refresh);
+                int outdatedColor = ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_yellow);
+                ImageViewCompat.setImageTintList(viewBinding.ivSkipStatus, ColorStateList.valueOf(outdatedColor));
+                viewBinding.txtvSkipStatus.setTextColor(outdatedColor);
+                viewBinding.txtvSkipStatus.setText(
+                        getString(R.string.ai_skip_ads_skipped_count_outdated, countText));
+                viewBinding.parseAdsNowLabel.setText(R.string.ai_skip_reparse_now_label);
+                viewBinding.parseAdsNowLabel.setVisibility(canParse ? View.VISIBLE : View.GONE);
+            } else {
+                viewBinding.ivSkipStatus.setImageResource(R.drawable.ic_check);
+                ImageViewCompat.setImageTintList(viewBinding.ivSkipStatus,
+                        ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
+                viewBinding.txtvSkipStatus.setTextColor(defaultSkipStatusColor);
+                viewBinding.txtvSkipStatus.setText(countText);
+                viewBinding.parseAdsNowLabel.setVisibility(View.GONE);
+            }
             if (media.getDuration() > 0) {
                 viewBinding.skipTimeline.setVisibility(View.VISIBLE);
                 viewBinding.skipTimeline.setTimeline(getAdjustedSkipSegments(media.getDuration()),
@@ -528,7 +540,7 @@ public class ItemFragment extends Fragment {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
-        if (item != null && item.getMedia() != null && item.getMedia().getId() == event.mediaId) {
+        if (item != null && item.getMedia() != null && event.affectsMedia(item.getMedia().getId())) {
             load();
         }
     }

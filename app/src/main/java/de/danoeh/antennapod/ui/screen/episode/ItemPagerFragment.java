@@ -191,7 +191,7 @@ public class ItemPagerFragment extends Fragment implements MaterialToolbar.OnMen
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
-        if (item != null && item.getMedia() != null && item.getMedia().getId() == event.mediaId) {
+        if (item != null && item.getMedia() != null && event.affectsMedia(item.getMedia().getId())) {
             refreshToolbarState();
         }
     }

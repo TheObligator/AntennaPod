@@ -17,6 +17,11 @@
         custom:showAsAction="always" />
 
     <item
+        android:id="@+id/action_reparse_old_ads"
+        android:title="@string/ai_skip_reparse_old_menu_label"
+        custom:showAsAction="never" />
+
+    <item
         android:id="@+id/action_delete_downloads_played"
         android:title="@string/delete_downloads_played"
         custom:showAsAction="never" />

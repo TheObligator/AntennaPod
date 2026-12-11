@@ -14,6 +14,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,6 +42,8 @@ public class AiSkipControllerTest {
         UserPreferences.setAiSkipStartAdjustmentMs(0);
         UserPreferences.setAiSkipEndAdjustmentMs(0);
         UserPreferences.setAiSkipChainGapMs(UserPreferences.DEFAULT_AI_SKIP_CHAIN_GAP_MS);
+        UserPreferences.setAiSkipLatestParserVersion(SkipSegmentStorage.DEFAULT_PARSER_VERSION);
+        UserPreferences.clearAiSkipPendingReparseMediaIds();
     }
 
     @Test
@@ -331,5 +335,74 @@ public class AiSkipControllerTest {
         assertEquals(1, reduced.size());
         assertEquals(12500L, reduced.get(0).getStartMs());
         assertEquals(17500L, reduced.get(0).getEndMs());
+    }
+
+    @Test
+    public void testLegacyAndVersionedSkipFilesOutdatedDetection() throws Exception {
+        File audioFile = tempFolder.newFile("episode_ver.mp3");
+        FeedMedia media = new FeedMedia(null, "https://example.com/episode_ver.mp3", 1000L, "audio/mpeg");
+        media.setId(901L);
+        media.setLocalFileUrl(audioFile.getAbsolutePath());
+        File skipFile = SkipSegmentStorage.getSkipFile(media);
+        assertNotNull(skipFile);
+
+        String legacyJson = "[{\"startMs\":10000,\"endMs\":25000,\"label\":\"ad\",\"summary\":\"Legacy\"}]";
+        try (FileOutputStream out = new FileOutputStream(skipFile, false)) {
+            out.write(legacyJson.getBytes(StandardCharsets.UTF_8));
+        }
+
+        assertEquals(SkipSegmentStorage.UNVERSIONED_PARSER_VERSION, SkipSegmentStorage.getParserVersion(media));
+        assertTrue(SkipSegmentStorage.isOutdated(media));
+        SkipAnalysisStatus legacyStatus = SkipSegmentStorage.getStatus(media);
+        assertTrue(legacyStatus.isParsed());
+        assertTrue(legacyStatus.isOutdated());
+        assertEquals(1, legacyStatus.getSegmentCount());
+
+        SkipSegmentStorage.writeFile(skipFile, Collections.singletonList(
+                new SkipSegment(10000L, 25000L, "ad", "Current")),
+                SkipSegmentStorage.DEFAULT_PARSER_VERSION);
+        assertEquals(SkipSegmentStorage.DEFAULT_PARSER_VERSION, SkipSegmentStorage.getParserVersion(media));
+        assertFalse(SkipSegmentStorage.isOutdated(media));
+        SkipAnalysisStatus currentStatus = SkipSegmentStorage.getStatus(media);
+        assertTrue(currentStatus.isParsed());
+        assertFalse(currentStatus.isOutdated());
+
+        UserPreferences.setAiSkipLatestParserVersion(SkipSegmentStorage.DEFAULT_PARSER_VERSION + 1);
+        assertTrue(SkipSegmentStorage.isOutdated(media));
+        assertTrue(SkipSegmentStorage.getStatus(media).isOutdated());
+
+        SkipSegmentStorage.clearAllForMedia(media.getId(), media);
+    }
+
+    @Test
+    public void testPendingReparseQueuePersistenceAndStatusPrecedence() throws Exception {
+        File audioFile = tempFolder.newFile("episode_reparse.mp3");
+        FeedMedia media = new FeedMedia(null, "https://example.com/episode_reparse.mp3", 1000L, "audio/mpeg");
+        media.setId(902L);
+        media.setLocalFileUrl(audioFile.getAbsolutePath());
+        File skipFile = SkipSegmentStorage.getSkipFile(media);
+        assertNotNull(skipFile);
+
+        SkipSegmentStorage.writeFile(skipFile, Collections.singletonList(
+                new SkipSegment(1000L, 15000L, "ad", "Old")), 1);
+        assertTrue(SkipSegmentStorage.getStatus(media).isOutdated());
+
+        UserPreferences.addAiSkipPendingReparseMediaIds(Arrays.asList(902L, 903L, 902L));
+        assertEquals(Arrays.asList(902L, 903L), UserPreferences.getAiSkipPendingReparseMediaIds());
+        assertEquals(SkipAnalysisStatus.State.QUEUED, SkipSegmentStorage.getStatus(media).getState());
+
+        UUID workerId = UUID.randomUUID();
+        SkipSegmentStorage.setActiveStatus(media.getId(), SkipAnalysisStatus.analyzing(workerId));
+        assertEquals(SkipAnalysisStatus.State.ANALYZING, SkipSegmentStorage.getStatus(media).getState());
+        SkipSegmentStorage.clearActiveStatus(media.getId(), workerId);
+        assertEquals(SkipAnalysisStatus.State.QUEUED, SkipSegmentStorage.getStatus(media).getState());
+
+        UserPreferences.removeAiSkipPendingReparseMediaId(902L);
+        assertEquals(Collections.singletonList(903L), UserPreferences.getAiSkipPendingReparseMediaIds());
+        assertTrue(SkipSegmentStorage.getStatus(media).isOutdated());
+
+        UserPreferences.clearAiSkipPendingReparseMediaIds();
+        assertTrue(UserPreferences.getAiSkipPendingReparseMediaIds().isEmpty());
+        SkipSegmentStorage.clearAllForMedia(media.getId(), media);
     }
 }

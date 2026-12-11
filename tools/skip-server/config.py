@@ -24,6 +24,7 @@ def _load_dotenv_file(env_path: Path) -> None:
 _load_dotenv_file(BASE_DIR / ".env")
 
 KEYCHAIN_SERVICE_PREFIX = "antennapod-skip-server"
+PARSER_VERSION = 2
 
 
 def _read_keychain(name: str) -> str:
@@ -66,6 +67,7 @@ class Settings:
     openai_api_key: str
     gemini_api_key: str
     openai_reasoning_effort: str = "low"
+    parser_version: int = PARSER_VERSION
 
     @property
     def active_model(self) -> str:
@@ -102,4 +104,5 @@ def load_settings() -> Settings:
         openai_api_key=resolve_secret("OPENAI_API_KEY", "openai-api-key", use_keychain),
         gemini_api_key=resolve_secret("GEMINI_API_KEY", "gemini-api-key", use_keychain),
         openai_reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "low").strip(),
+        parser_version=int(os.getenv("PARSER_VERSION", str(PARSER_VERSION))),
     )

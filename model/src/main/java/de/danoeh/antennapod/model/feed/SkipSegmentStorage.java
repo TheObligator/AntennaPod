@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -25,11 +26,35 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class SkipSegmentStorage {
     private static final String TAG = "SkipSegmentStorage";
+    public static final int UNVERSIONED_PARSER_VERSION = 0;
+    public static final int DEFAULT_PARSER_VERSION = 2;
+    private static volatile int latestParserVersion = DEFAULT_PARSER_VERSION;
     private static final ConcurrentHashMap<String, CachedSegments> CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, CachedStatus> STATUS_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Long, SkipAnalysisStatus> ACTIVE_STATUSES = new ConcurrentHashMap<>();
+    private static final Set<Long> PENDING_REPARSE_IDS = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private SkipSegmentStorage() {
+    }
+
+    public static int getLatestParserVersion() {
+        return latestParserVersion;
+    }
+
+    public static void setLatestParserVersion(int version) {
+        if (version > 0) {
+            latestParserVersion = version;
+        }
+    }
+
+    public static void setPendingReparseMediaIds(@NonNull Collection<Long> mediaIds) {
+        Set<Long> next = new HashSet<>(mediaIds);
+        PENDING_REPARSE_IDS.retainAll(next);
+        PENDING_REPARSE_IDS.addAll(next);
+    }
+
+    public static boolean isPendingReparse(long mediaId) {
+        return mediaId > 0L && PENDING_REPARSE_IDS.contains(mediaId);
     }
 
     @Nullable
@@ -247,6 +272,7 @@ public final class SkipSegmentStorage {
 
     public static void clearAllForMedia(long mediaId, @Nullable FeedMedia media) {
         clearActiveStatus(mediaId, null);
+        PENDING_REPARSE_IDS.remove(mediaId);
         clearFailure(media);
         clearPendingJob(media);
         File skipFile = getSkipFile(media);
@@ -264,6 +290,9 @@ public final class SkipSegmentStorage {
         if (active != null) {
             return active;
         }
+        if (media.getId() > 0L && PENDING_REPARSE_IDS.contains(media.getId())) {
+            return SkipAnalysisStatus.queued(null, null);
+        }
         File statusFile = getStatusFile(media);
         File skipFile = getSkipFile(media);
         boolean hasSkipFile = skipFile != null && skipFile.exists();
@@ -276,7 +305,9 @@ public final class SkipSegmentStorage {
             STATUS_CACHE.remove(statusFile.getAbsolutePath());
         }
         if (hasSkipFile) {
-            return SkipAnalysisStatus.parsed(readFile(skipFile).size(), skipFile.lastModified());
+            CachedSegments entry = readEntry(skipFile);
+            return SkipAnalysisStatus.parsed(entry.segments.size(), skipFile.lastModified(),
+                    entry.parserVersion, entry.parserVersion < latestParserVersion);
         } else if (skipFile != null) {
             CACHE.remove(skipFile.getAbsolutePath());
         }
@@ -286,6 +317,22 @@ public final class SkipSegmentStorage {
     public static boolean isAnalyzed(@Nullable FeedMedia media) {
         File file = getSkipFile(media);
         return file != null && file.exists();
+    }
+
+    public static int getParserVersion(@Nullable FeedMedia media) {
+        File file = getSkipFile(media);
+        if (file == null || !file.exists()) {
+            if (file != null) {
+                CACHE.remove(file.getAbsolutePath());
+            }
+            return -1;
+        }
+        return readEntry(file).parserVersion;
+    }
+
+    public static boolean isOutdated(@Nullable FeedMedia media) {
+        int version = getParserVersion(media);
+        return version >= 0 && version < latestParserVersion;
     }
 
     public static int getSkipSegmentCount(@Nullable FeedMedia media) {
@@ -313,16 +360,21 @@ public final class SkipSegmentStorage {
 
     @NonNull
     public static List<SkipSegment> readFile(@NonNull File file) {
+        return readEntry(file).segments;
+    }
+
+    @NonNull
+    private static CachedSegments readEntry(@NonNull File file) {
         String key = file.getAbsolutePath();
         if (!file.exists()) {
             CACHE.remove(key);
-            return Collections.emptyList();
+            return new CachedSegments(0L, 0L, Collections.emptyList(), UNVERSIONED_PARSER_VERSION);
         }
         long lastModified = file.lastModified();
         long length = file.length();
         CachedSegments cached = CACHE.get(key);
         if (cached != null && cached.lastModified == lastModified && cached.length == length) {
-            return cached.segments;
+            return cached;
         }
         StringBuilder content = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(
@@ -331,32 +383,58 @@ public final class SkipSegmentStorage {
             while ((line = reader.readLine()) != null) {
                 content.append(line).append('\n');
             }
-            List<SkipSegment> parsed = Collections.unmodifiableList(parseJson(content.toString()));
-            CACHE.put(key, new CachedSegments(lastModified, length, parsed));
-            return parsed;
+            ParsedFile parsed = parseFileJson(content.toString());
+            CachedSegments entry = new CachedSegments(lastModified, length,
+                    Collections.unmodifiableList(parsed.segments), parsed.parserVersion);
+            CACHE.put(key, entry);
+            return entry;
         } catch (IOException | JSONException e) {
             Log.w(TAG, "Failed to read skip segments from " + key, e);
-            return Collections.emptyList();
+            return new CachedSegments(lastModified, length, Collections.emptyList(), UNVERSIONED_PARSER_VERSION);
         }
     }
 
     public static void writeFile(@NonNull File file, @NonNull List<SkipSegment> segments) throws IOException {
-        String json = toJson(segments);
+        writeFile(file, segments, latestParserVersion);
+    }
+
+    public static void writeFile(@NonNull File file, @NonNull List<SkipSegment> segments, int parserVersion)
+            throws IOException {
+        int normalizedVersion = Math.max(UNVERSIONED_PARSER_VERSION, parserVersion);
+        String json = toJson(segments, normalizedVersion);
         try (FileOutputStream outputStream = new FileOutputStream(file, false)) {
             outputStream.write(json.getBytes(StandardCharsets.UTF_8));
         }
         List<SkipSegment> sorted = new ArrayList<>(segments);
         Collections.sort(sorted, (a, b) -> Long.compare(a.getStartMs(), b.getStartMs()));
-        CACHE.put(file.getAbsolutePath(),
-                new CachedSegments(file.lastModified(), file.length(), Collections.unmodifiableList(sorted)));
+        CACHE.put(file.getAbsolutePath(), new CachedSegments(
+                file.lastModified(), file.length(), Collections.unmodifiableList(sorted), normalizedVersion));
     }
 
     @NonNull
     public static List<SkipSegment> parseJson(@Nullable String json) throws JSONException {
+        return parseFileJson(json).segments;
+    }
+
+    @NonNull
+    private static ParsedFile parseFileJson(@Nullable String json) throws JSONException {
         if (json == null || json.trim().isEmpty()) {
-            return Collections.emptyList();
+            return new ParsedFile(Collections.emptyList(), UNVERSIONED_PARSER_VERSION);
         }
-        JSONArray array = new JSONArray(json);
+        String trimmed = json.trim();
+        JSONArray array;
+        int parserVersion = UNVERSIONED_PARSER_VERSION;
+        if (trimmed.startsWith("{")) {
+            JSONObject root = new JSONObject(trimmed);
+            parserVersion = Math.max(UNVERSIONED_PARSER_VERSION,
+                    root.optInt("version", UNVERSIONED_PARSER_VERSION));
+            array = root.optJSONArray("skips");
+            if (array == null) {
+                return new ParsedFile(Collections.emptyList(), parserVersion);
+            }
+        } else {
+            array = new JSONArray(trimmed);
+        }
         List<SkipSegment> segments = new ArrayList<>();
         for (int i = 0; i < array.length(); i++) {
             JSONObject obj = array.optJSONObject(i);
@@ -373,11 +451,16 @@ public final class SkipSegmentStorage {
             segments.add(new SkipSegment(startMs, endMs, label, summary));
         }
         Collections.sort(segments, (a, b) -> Long.compare(a.getStartMs(), b.getStartMs()));
-        return segments;
+        return new ParsedFile(segments, parserVersion);
     }
 
     @NonNull
     public static String toJson(@NonNull List<SkipSegment> segments) {
+        return toJson(segments, latestParserVersion);
+    }
+
+    @NonNull
+    public static String toJson(@NonNull List<SkipSegment> segments, int parserVersion) {
         JSONArray array = new JSONArray();
         for (SkipSegment segment : segments) {
             try {
@@ -391,18 +474,41 @@ public final class SkipSegmentStorage {
                 Log.w(TAG, "Failed to serialize skip segment", e);
             }
         }
-        return array.toString();
+        if (parserVersion <= UNVERSIONED_PARSER_VERSION) {
+            return array.toString();
+        }
+        JSONObject root = new JSONObject();
+        try {
+            root.put("version", parserVersion);
+            root.put("skips", array);
+        } catch (JSONException e) {
+            Log.w(TAG, "Failed to serialize skip segments wrapper", e);
+            return array.toString();
+        }
+        return root.toString();
+    }
+
+    private static final class ParsedFile {
+        final List<SkipSegment> segments;
+        final int parserVersion;
+
+        ParsedFile(List<SkipSegment> segments, int parserVersion) {
+            this.segments = segments;
+            this.parserVersion = parserVersion;
+        }
     }
 
     private static final class CachedSegments {
         final long lastModified;
         final long length;
         final List<SkipSegment> segments;
+        final int parserVersion;
 
-        CachedSegments(long lastModified, long length, List<SkipSegment> segments) {
+        CachedSegments(long lastModified, long length, List<SkipSegment> segments, int parserVersion) {
             this.lastModified = lastModified;
             this.length = length;
             this.segments = segments;
+            this.parserVersion = parserVersion;
         }
     }
 

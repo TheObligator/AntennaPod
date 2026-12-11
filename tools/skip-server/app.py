@@ -50,6 +50,7 @@ class JobRecord:
     updated_at: float = field(default_factory=time.time)
     skips: List[Dict[str, Any]] = field(default_factory=list)
     transcript_vtt: Optional[str] = None
+    parser_version: int = 0
     error: Optional[str] = None
 
 
@@ -129,6 +130,7 @@ class SkipServerState:
                 with self.lock:
                     job.skips = [skip.to_dict() for skip in skips]
                     job.transcript_vtt = transcript_vtt
+                    job.parser_version = self.settings.parser_version
                     job.status = "done"
                     job.updated_at = time.time()
                 logger.info("Finished job %s: found %d skip segments", job.job_id, len(skips))
@@ -170,6 +172,7 @@ def create_app(
             "model": resolved_settings.active_model,
             "whisperModel": resolved_settings.whisper_model,
             "queueDepth": state.job_queue.qsize(),
+            "parserVersion": resolved_settings.parser_version,
         }
 
     @app.post("/jobs", dependencies=[Depends(verify_auth)])
@@ -272,6 +275,7 @@ def create_app(
                 "status": job.status,
                 "skips": job.skips,
                 "transcriptVtt": job.transcript_vtt,
+                "parserVersion": job.parser_version or resolved_settings.parser_version,
                 "error": job.error,
             }
 

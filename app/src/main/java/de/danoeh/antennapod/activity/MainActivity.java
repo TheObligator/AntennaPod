@@ -298,6 +298,7 @@ public class MainActivity extends CastEnabledActivity implements NavigationToolb
                         EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
                     }
                 });
+        SkipAnalysisWorker.refreshServerParserVersion(this);
         SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(this);
     }
 

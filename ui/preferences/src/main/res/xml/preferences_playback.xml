@@ -121,5 +121,8 @@
                 android:dependency="prefAiSkipEnabled"
                 android:key="prefAiSkipAdjustmentLauncher"
                 android:title="@string/pref_ai_skip_adjustment_title"/>
+        <Preference
+                android:key="prefAiSkipReparseOld"
+                android:title="@string/pref_ai_skip_reparse_old_title"/>
     </PreferenceCategory>
 </PreferenceScreen>

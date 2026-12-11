@@ -3,7 +3,7 @@ import tempfile
 import time
 import unittest
 
-from config import Settings
+from config import PARSER_VERSION, Settings
 from llm import SYSTEM_PROMPT, _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
 from transcriber import Segment, fill_transcript_holes, find_transcript_holes, segments_to_prompt_text, segments_to_vtt
 
@@ -210,6 +210,7 @@ class SkipServerCoreTests(unittest.TestCase):
                 health = client.get("/health", headers=headers)
                 self.assertEqual(health.status_code, 200)
                 self.assertEqual(health.json()["provider"], "openai")
+                self.assertEqual(health.json()["parserVersion"], PARSER_VERSION)
 
                 created = client.post(
                     "/jobs",
@@ -232,6 +233,7 @@ class SkipServerCoreTests(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertEqual(len(result["skips"]), 1)
                 self.assertEqual(result["skips"][0]["endMs"], 30000)
+                self.assertEqual(result["parserVersion"], PARSER_VERSION)
                 self.assertTrue(result["transcriptVtt"].startswith("WEBVTT"))
                 self.assertEqual(list(Path(tmpdir).iterdir()), [])
             finally:

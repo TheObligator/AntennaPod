@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.net.common.AntennapodHttpClient;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.R;
@@ -18,6 +19,7 @@ import io.reactivex.rxjava3.schedulers.Schedulers;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.greenrobot.eventbus.EventBus;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -101,6 +103,12 @@ public class SkipServerDialog {
                 JSONObject json = new JSONObject(body);
                 String provider = json.optString("provider", "ok");
                 String model = json.optString("model", "");
+                int parserVersion = json.optInt("parserVersion", 0);
+                if (parserVersion > 0) {
+                    UserPreferences.setAiSkipLatestParserVersion(parserVersion);
+                    EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(SkipSegmentsUpdatedEvent.ALL_MEDIA));
+                    return context.getString(R.string.ai_skip_server_test_ok_version, provider, model, parserVersion);
+                }
                 return context.getString(R.string.ai_skip_server_test_ok, provider, model);
             }
         })

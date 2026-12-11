@@ -237,14 +237,23 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
             separatorSkip.setVisibility(View.VISIBLE);
             progressSkipParsing.setVisibility(View.GONE);
             ivSkipParsed.setVisibility(View.VISIBLE);
-            ivSkipParsed.setImageResource(R.drawable.ic_check);
-            ImageViewCompat.setImageTintList(ivSkipParsed,
-                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(activity, R.attr.icon_green)));
             txtvSkipCount.setVisibility(View.VISIBLE);
-            txtvSkipCount.setTextColor(defaultSkipTextColor);
             int skipCount = skipStatus.getSegmentCount();
-            txtvSkipCount.setText(activity.getResources().getQuantityString(
-                    R.plurals.ai_skip_ads_count, skipCount, skipCount));
+            String countText = activity.getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_count, skipCount, skipCount);
+            if (skipStatus.isOutdated()) {
+                ivSkipParsed.setImageResource(R.drawable.ic_refresh);
+                int outdatedColor = ThemeUtils.getColorFromAttr(activity, R.attr.icon_yellow);
+                ImageViewCompat.setImageTintList(ivSkipParsed, ColorStateList.valueOf(outdatedColor));
+                txtvSkipCount.setTextColor(outdatedColor);
+                txtvSkipCount.setText(activity.getString(R.string.ai_skip_ads_count_outdated, countText));
+            } else {
+                ivSkipParsed.setImageResource(R.drawable.ic_check);
+                ImageViewCompat.setImageTintList(ivSkipParsed,
+                        ColorStateList.valueOf(ThemeUtils.getColorFromAttr(activity, R.attr.icon_green)));
+                txtvSkipCount.setTextColor(defaultSkipTextColor);
+                txtvSkipCount.setText(countText);
+            }
         } else {
             separatorSkip.setVisibility(View.GONE);
             progressSkipParsing.setVisibility(View.GONE);

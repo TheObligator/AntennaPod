@@ -126,6 +126,10 @@ public class QueueSection extends HomeSection {
         if (queue == null || listAdapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            listAdapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < queue.size(); i++) {
             FeedMedia media = queue.get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {

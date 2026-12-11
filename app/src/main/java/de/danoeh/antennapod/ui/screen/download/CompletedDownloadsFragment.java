@@ -16,10 +16,12 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
 import de.danoeh.antennapod.event.MessageEvent;
+import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.ui.common.ConfirmationDialog;
 import de.danoeh.antennapod.ui.episodeslist.EpisodeItemListAdapter;
 import de.danoeh.antennapod.actionbutton.DeleteActionButton;
@@ -49,9 +51,11 @@ import de.danoeh.antennapod.ui.view.FloatingSelectMenu;
 import de.danoeh.antennapod.ui.common.LiftOnScrollListener;
 import de.danoeh.antennapod.ui.episodeslist.EpisodeItemViewHolder;
 import io.reactivex.rxjava3.core.Observable;
+import io.reactivex.rxjava3.core.Single;
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
 import io.reactivex.rxjava3.disposables.Disposable;
 import io.reactivex.rxjava3.schedulers.Schedulers;
+import org.apache.commons.lang3.StringUtils;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
@@ -76,6 +80,7 @@ public class CompletedDownloadsFragment extends Fragment
     private CompletedDownloadsListAdapter adapter;
     private EpisodeItemListRecyclerView recyclerView;
     private Disposable disposable;
+    private Disposable reparseOldDisposable;
     private EmptyViewHandler emptyView;
     private boolean displayUpArrow;
     private FloatingSelectMenu floatingSelectMenu;
@@ -159,6 +164,10 @@ public class CompletedDownloadsFragment extends Fragment
     @Override
     public void onStart() {
         super.onStart();
+        MenuItem reparseOldItem = toolbar.getMenu().findItem(R.id.action_reparse_old_ads);
+        if (reparseOldItem != null) {
+            reparseOldItem.setVisible(StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl()));
+        }
         loadItems();
     }
 
@@ -167,6 +176,10 @@ public class CompletedDownloadsFragment extends Fragment
         super.onStop();
         if (disposable != null) {
             disposable.dispose();
+        }
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+            reparseOldDisposable = null;
         }
     }
 
@@ -183,6 +196,9 @@ public class CompletedDownloadsFragment extends Fragment
             return true;
         } else if (item.getItemId() == R.id.downloads_sort) {
             new DownloadsSortDialog().show(getChildFragmentManager(), "SortDialog");
+            return true;
+        } else if (item.getItemId() == R.id.action_reparse_old_ads) {
+            confirmAndReparseOldAds();
             return true;
         } else if (item.getItemId() == R.id.action_delete_downloads_played) {
             ConfirmationDialog dialog = new ConfirmationDialog(getActivity(),
@@ -277,9 +293,62 @@ public class CompletedDownloadsFragment extends Fragment
         }
     }
 
+    private void confirmAndReparseOldAds() {
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+        }
+        reparseOldDisposable = Single.fromCallable(SkipAnalysisWorker::countOutdatedDownloadedMedia)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(count -> {
+                    if (!isAdded()) {
+                        return;
+                    }
+                    if (count <= 0) {
+                        EventBus.getDefault().post(
+                                new MessageEvent(getString(R.string.ai_skip_reparse_old_none)));
+                        return;
+                    }
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.pref_ai_skip_reparse_old_title)
+                            .setMessage(getResources().getQuantityString(
+                                    R.plurals.ai_skip_reparse_old_confirm, count, count))
+                            .setNegativeButton(R.string.cancel_label, null)
+                            .setPositiveButton(R.string.ai_skip_reparse_old_action,
+                                    (d, which) -> enqueueReparseOldAds())
+                            .show();
+                }, error -> Log.e(TAG, Log.getStackTraceString(error)));
+    }
+
+    private void enqueueReparseOldAds() {
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+        }
+        reparseOldDisposable = Single.fromCallable(
+                () -> SkipAnalysisWorker.enqueueReparseAllOutdated(requireContext().getApplicationContext()))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(queued -> {
+                    if (!isAdded()) {
+                        return;
+                    }
+                    if (queued > 0) {
+                        EventBus.getDefault().post(new MessageEvent(getResources().getQuantityString(
+                                R.plurals.ai_skip_reparse_old_queued, queued, queued)));
+                    } else {
+                        EventBus.getDefault().post(
+                                new MessageEvent(getString(R.string.ai_skip_reparse_old_none)));
+                    }
+                }, error -> Log.e(TAG, Log.getStackTraceString(error)));
+    }
+
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
         if (items == null || adapter == null) {
+            return;
+        }
+        if (event.isAllMedia()) {
+            adapter.notifyDataSetChanged();
             return;
         }
         for (int i = 0; i < items.size(); i++) {

@@ -23,7 +23,9 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -31,6 +33,7 @@ import java.util.Set;
 import de.danoeh.antennapod.model.download.ProxyConfig;
 import de.danoeh.antennapod.model.feed.FeedCounter;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.feed.SortOrder;
 import de.danoeh.antennapod.model.feed.SubscriptionsFilter;
 
@@ -102,6 +105,8 @@ public abstract class UserPreferences {
     public static final String PREF_AI_SKIP_END_ADJUSTMENT_MS = "prefAiSkipEndAdjustmentMs";
     public static final String PREF_AI_SKIP_CHAIN_GAP_MS = "prefAiSkipChainGapMs";
     public static final int DEFAULT_AI_SKIP_CHAIN_GAP_MS = 5000;
+    public static final String PREF_AI_SKIP_LATEST_PARSER_VERSION = "prefAiSkipLatestParserVersion";
+    private static final String PREF_AI_SKIP_PENDING_REPARSE_IDS = "prefAiSkipPendingReparseIds";
 
     // Network
     private static final String PREF_ENQUEUE_DOWNLOADED = "prefEnqueueDownloaded";
@@ -163,6 +168,8 @@ public abstract class UserPreferences {
         UserPreferences.context = context.getApplicationContext();
         UserPreferences.prefs = PreferenceManager.getDefaultSharedPreferences(context);
 
+        SkipSegmentStorage.setLatestParserVersion(getAiSkipLatestParserVersion());
+        SkipSegmentStorage.setPendingReparseMediaIds(getAiSkipPendingReparseMediaIds());
         createNoMediaFile();
     }
 
@@ -985,5 +992,71 @@ public abstract class UserPreferences {
 
     public static void setAiSkipChainGapMs(int gapMs) {
         prefs.edit().putInt(PREF_AI_SKIP_CHAIN_GAP_MS, Math.max(0, gapMs)).apply();
+    }
+
+    public static int getAiSkipLatestParserVersion() {
+        return Math.max(SkipSegmentStorage.DEFAULT_PARSER_VERSION,
+                prefs.getInt(PREF_AI_SKIP_LATEST_PARSER_VERSION, SkipSegmentStorage.DEFAULT_PARSER_VERSION));
+    }
+
+    public static void setAiSkipLatestParserVersion(int version) {
+        int normalized = Math.max(SkipSegmentStorage.DEFAULT_PARSER_VERSION, version);
+        prefs.edit().putInt(PREF_AI_SKIP_LATEST_PARSER_VERSION, normalized).apply();
+        SkipSegmentStorage.setLatestParserVersion(normalized);
+    }
+
+    @NonNull
+    public static synchronized List<Long> getAiSkipPendingReparseMediaIds() {
+        String raw = prefs.getString(PREF_AI_SKIP_PENDING_REPARSE_IDS, "");
+        if (TextUtils.isEmpty(raw)) {
+            return Collections.emptyList();
+        }
+        List<Long> ids = new ArrayList<>();
+        for (String token : TextUtils.split(raw, ",")) {
+            if (TextUtils.isEmpty(token)) {
+                continue;
+            }
+            try {
+                long id = Long.parseLong(token.trim());
+                if (id > 0L) {
+                    ids.add(id);
+                }
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+        }
+        return ids;
+    }
+
+    public static synchronized void addAiSkipPendingReparseMediaIds(@NonNull List<Long> mediaIds) {
+        LinkedHashSet<Long> merged = new LinkedHashSet<>(getAiSkipPendingReparseMediaIds());
+        for (Long id : mediaIds) {
+            if (id != null && id > 0L) {
+                merged.add(id);
+            }
+        }
+        saveAiSkipPendingReparseMediaIds(merged);
+    }
+
+    public static synchronized void removeAiSkipPendingReparseMediaId(long mediaId) {
+        LinkedHashSet<Long> merged = new LinkedHashSet<>(getAiSkipPendingReparseMediaIds());
+        if (merged.remove(mediaId)) {
+            saveAiSkipPendingReparseMediaIds(merged);
+        } else {
+            SkipSegmentStorage.setPendingReparseMediaIds(merged);
+        }
+    }
+
+    public static synchronized void clearAiSkipPendingReparseMediaIds() {
+        saveAiSkipPendingReparseMediaIds(Collections.emptySet());
+    }
+
+    private static void saveAiSkipPendingReparseMediaIds(@NonNull Set<Long> ids) {
+        List<String> serialized = new ArrayList<>(ids.size());
+        for (Long id : ids) {
+            serialized.add(String.valueOf(id));
+        }
+        prefs.edit().putString(PREF_AI_SKIP_PENDING_REPARSE_IDS, TextUtils.join(",", serialized)).apply();
+        SkipSegmentStorage.setPendingReparseMediaIds(ids);
     }
 }

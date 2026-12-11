@@ -17,7 +17,7 @@ public final class SkipAnalysisStatus {
     }
 
     private static final SkipAnalysisStatus NONE_INSTANCE =
-            new SkipAnalysisStatus(State.NONE, null, false, 0L, -1, null);
+            new SkipAnalysisStatus(State.NONE, null, false, 0L, -1, 0, false, null);
 
     @NonNull
     private final State state;
@@ -26,16 +26,21 @@ public final class SkipAnalysisStatus {
     private final boolean timedOut;
     private final long updatedAtMs;
     private final int segmentCount;
+    private final int parserVersion;
+    private final boolean outdated;
     @Nullable
     private final UUID workerId;
 
     private SkipAnalysisStatus(@NonNull State state, @Nullable String message, boolean timedOut,
-                               long updatedAtMs, int segmentCount, @Nullable UUID workerId) {
+                               long updatedAtMs, int segmentCount, int parserVersion, boolean outdated,
+                               @Nullable UUID workerId) {
         this.state = state;
         this.message = message;
         this.timedOut = timedOut;
         this.updatedAtMs = updatedAtMs;
         this.segmentCount = segmentCount;
+        this.parserVersion = parserVersion;
+        this.outdated = outdated;
         this.workerId = workerId;
     }
 
@@ -46,27 +51,33 @@ public final class SkipAnalysisStatus {
 
     @NonNull
     public static SkipAnalysisStatus queued(@Nullable String message, @Nullable UUID workerId) {
-        return new SkipAnalysisStatus(State.QUEUED, message, false, System.currentTimeMillis(), -1, workerId);
+        return new SkipAnalysisStatus(State.QUEUED, message, false, System.currentTimeMillis(), -1, 0, false, workerId);
     }
 
     @NonNull
     public static SkipAnalysisStatus uploading(@Nullable UUID workerId) {
-        return new SkipAnalysisStatus(State.UPLOADING, null, false, System.currentTimeMillis(), -1, workerId);
+        return new SkipAnalysisStatus(State.UPLOADING, null, false, System.currentTimeMillis(), -1, 0, false, workerId);
     }
 
     @NonNull
     public static SkipAnalysisStatus analyzing(@Nullable UUID workerId) {
-        return new SkipAnalysisStatus(State.ANALYZING, null, false, System.currentTimeMillis(), -1, workerId);
+        return new SkipAnalysisStatus(State.ANALYZING, null, false, System.currentTimeMillis(), -1, 0, false, workerId);
     }
 
     @NonNull
     public static SkipAnalysisStatus parsed(int segmentCount, long updatedAtMs) {
-        return new SkipAnalysisStatus(State.PARSED, null, false, updatedAtMs, segmentCount, null);
+        return parsed(segmentCount, updatedAtMs, 0, false);
+    }
+
+    @NonNull
+    public static SkipAnalysisStatus parsed(int segmentCount, long updatedAtMs, int parserVersion, boolean outdated) {
+        return new SkipAnalysisStatus(State.PARSED, null, false, updatedAtMs, segmentCount, parserVersion, outdated,
+                null);
     }
 
     @NonNull
     public static SkipAnalysisStatus failed(@Nullable String message, boolean timedOut, long updatedAtMs) {
-        return new SkipAnalysisStatus(State.FAILED, message, timedOut, updatedAtMs, -1, null);
+        return new SkipAnalysisStatus(State.FAILED, message, timedOut, updatedAtMs, -1, 0, false, null);
     }
 
     @NonNull
@@ -89,6 +100,14 @@ public final class SkipAnalysisStatus {
 
     public int getSegmentCount() {
         return segmentCount;
+    }
+
+    public int getParserVersion() {
+        return parserVersion;
+    }
+
+    public boolean isOutdated() {
+        return state == State.PARSED && outdated;
     }
 
     @Nullable
@@ -115,6 +134,8 @@ public final class SkipAnalysisStatus {
         return state == other.state
                 && timedOut == other.timedOut
                 && segmentCount == other.segmentCount
+                && parserVersion == other.parserVersion
+                && outdated == other.outdated
                 && Objects.equals(message, other.message);
     }
 }
