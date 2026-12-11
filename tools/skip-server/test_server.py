@@ -4,7 +4,7 @@ import time
 import unittest
 
 from config import Settings
-from llm import _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
+from llm import SYSTEM_PROMPT, _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
 from transcriber import Segment, fill_transcript_holes, find_transcript_holes, segments_to_prompt_text, segments_to_vtt
 
 
@@ -20,8 +20,14 @@ class SkipServerCoreTests(unittest.TestCase):
         self.assertIn("01:01:01.005 --> 01:01:05.500\nThanks for listening", vtt)
 
     def test_segments_to_prompt_text(self) -> None:
-        segments = [Segment(start_ms=65000, end_ms=72000, text="Use promo code TEST")]
-        self.assertEqual(segments_to_prompt_text(segments), "[01:05-01:12] Use promo code TEST")
+        segments = [
+            Segment(start_ms=65000, end_ms=72940, text="Use promo code TEST"),
+            Segment(start_ms=3599960, end_ms=3661540, text="Produced by Jane Doe"),
+        ]
+        self.assertEqual(
+            segments_to_prompt_text(segments),
+            "[01:05.0-01:12.9] Use promo code TEST\n[01:00:00.0-01:01:01.5] Produced by Jane Doe",
+        )
 
     def test_find_transcript_holes_detects_gaps_and_sparse_segments(self) -> None:
         dense = "x" * 150
@@ -81,6 +87,67 @@ class SkipServerCoreTests(unittest.TestCase):
         self.assertIn("Beta", cleaned[0].summary)
         self.assertEqual(cleaned[1].start_ms, 95000)
         self.assertEqual(cleaned[1].end_ms, 105000)
+
+    def test_sanitize_skips_merges_short_trailing_tag_before_filtering(self) -> None:
+        raw = [
+            {"start": "01:00.0", "end": "01:30.0", "label": "sponsor", "summary": "Acme"},
+            {"start": "01:30.0", "end": "01:33.5", "label": "promo", "summary": "Acme tagline"},
+            {"start": "03:00.0", "end": "03:02.5", "label": "ad", "summary": "isolated short"},
+        ]
+        cleaned = sanitize_skips(raw, duration_ms=300000)
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(cleaned[0].start_ms, 60000)
+        self.assertEqual(cleaned[0].end_ms, 93500)
+        self.assertIn("Acme tagline", cleaned[0].summary)
+
+    def test_sanitize_skips_snaps_end_and_bridges_trailing_ad_gap(self) -> None:
+        whisper = [
+            Segment(start_ms=60000, end_ms=64800, text="Sponsored by Acme."),
+            Segment(start_ms=64800, end_ms=67900, text="Terms apply."),
+            Segment(start_ms=71200, end_ms=76000, text="Welcome back to the show."),
+            Segment(start_ms=120000, end_ms=128000, text="Visit beta.com. Now back to our story today."),
+            Segment(start_ms=150000, end_ms=180000, text="Pre-roll ad for Gamma."),
+            Segment(start_ms=200000, end_ms=206000, text="Hello everyone after theme song."),
+        ]
+        raw = [
+            {"start": "01:00.0", "end": "01:07.0", "label": "sponsor", "summary": "Acme"},
+            {"start": "02:00.0", "end": "02:02.0", "label": "ad", "summary": "Beta"},
+            {"start": "02:30.0", "end": "03:00.0", "label": "ad", "summary": "Gamma"},
+        ]
+        cleaned = sanitize_skips(raw, duration_ms=250000, min_duration_ms=1000, whisper_segments=whisper)
+        self.assertEqual(len(cleaned), 3)
+        self.assertEqual(cleaned[0].start_ms, 60000)
+        self.assertEqual(cleaned[0].end_ms, 70950)
+        self.assertEqual(cleaned[1].start_ms, 120000)
+        self.assertEqual(cleaned[1].end_ms, 122000)
+        self.assertEqual(cleaned[2].start_ms, 150000)
+        self.assertEqual(cleaned[2].end_ms, 180000)
+
+    def test_sanitize_skips_credits_tail_extension_and_stinger_preservation(self) -> None:
+        self.assertIn('"credits"', SYSTEM_PROMPT)
+        whisper_tail = [
+            Segment(start_ms=1740000, end_ms=1782000, text="Produced by Jane Doe. Music by Alex Lee."),
+        ]
+        credits_tail = sanitize_skips(
+            [{"start": "29:00.0", "end": "29:42.0", "label": "credits", "summary": "Production credits"}],
+            duration_ms=1800000,
+            whisper_segments=whisper_tail,
+        )
+        self.assertEqual(len(credits_tail), 1)
+        self.assertEqual(credits_tail[0].label, "credits")
+        self.assertEqual(credits_tail[0].end_ms, 1800000)
+
+        whisper_stinger = [
+            Segment(start_ms=1740000, end_ms=1770000, text="Produced by Jane Doe. Edited by John Smith."),
+            Segment(start_ms=1773000, end_ms=1795000, text="Wait, is the mic still on?"),
+        ]
+        credits_stinger = sanitize_skips(
+            [{"start": "29:00.0", "end": "29:30.0", "label": "credits", "summary": "Production credits"}],
+            duration_ms=1800000,
+            whisper_segments=whisper_stinger,
+        )
+        self.assertEqual(len(credits_stinger), 1)
+        self.assertEqual(credits_stinger[0].end_ms, 1772750)
 
     def test_extract_json_object_strips_code_fences(self) -> None:
         parsed = extract_json_object('```json\n{"skips": [{"startMs": 0, "endMs": 10000}]}\n```')
