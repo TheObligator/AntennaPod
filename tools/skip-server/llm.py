@@ -9,24 +9,36 @@ from transcriber import Segment, segments_to_prompt_text
 
 SYSTEM_PROMPT = (
     "You identify podcast segments that should be automatically skipped during playback: "
-    "sponsor reads, pre-roll/mid-roll/post-roll ads, dynamic ad insertions, and dedicated promo spots. "
+    "sponsor reads, pre-roll/mid-roll/post-roll ads, dynamic ad insertions, dedicated promo spots, "
+    "and episode credits. "
     "Use the Whisper transcript timestamps as the source of truth because they match the actual audio file. "
     "If an RSS transcript is also provided, segments spoken in the Whisper transcript that are absent from "
     "the RSS transcript are very likely dynamically inserted ads. "
-    "Be conservative: never mark genuine podcast discussion, interviews, news, or casual mentions of brands "
-    "that are part of the show topic. "
+    "Mark opening or closing production credits with label \"credits\": staff, producer, editor, host, "
+    "sound-design, music, or network roll calls, copyright notices, and closing boilerplate that accompanies "
+    "credits (such as \"produced by\", \"edited by\", \"music by\", \"a production of\"). "
+    "Be conservative: never mark genuine podcast discussion, interviews, news, closing commentary or banter "
+    "that is still part of the episode content, or casual mentions of brands that are part of the show topic. "
     "Ads usually run back to back in breaks at the start, middle and end of the episode. "
-    "Report every ad in a break as its own entry, even when several different sponsors follow each other. "
-    "Each entry must cover the whole ad: startMs is the start of its first transcript line "
-    "(such as \"is sponsored by\") and endMs is the end of its last line, including the call to action, "
-    "URL and legal disclaimer, right before the next ad or the show resumes. "
+    "Report every ad or credits block as its own entry, even when several different sponsors or credits follow each other. "
+    "Each entry must cover the entire segment from start to finish: \"start\" is the start timestamp of its first "
+    "transcript line (such as \"is sponsored by\" or \"produced by\") and \"end\" is the END timestamp (the second "
+    "timestamp in [start-end]) of its very last line, including any call to action, URL, promo code, brand slogan/tagline, "
+    "legal disclaimer, sponsor thank-you, or short break-return bumper, right before the next ad or the show resumes. "
+    "Copy timestamps directly from the Whisper transcript (e.g. \"00:12.0\", \"01:08.5\"). "
     "Return ONLY valid JSON with the shape: "
-    '{"skips": [{"startMs": 12000, "endMs": 68000, "label": "sponsor", "summary": "Short brand or ad note"}]}. '
-    'Valid labels are "sponsor", "ad", "promo", "intro", "outro". '
-    "If there are no skippable ad/sponsor segments, return {\"skips\": []}."
+    '{"skips": [{"start": "00:12.0", "end": "01:08.5", "label": "sponsor", "summary": "Short brand or ad note"}]}. '
+    'Valid labels are "sponsor", "ad", "promo", "credits", "intro", "outro". '
+    "If there are no skippable segments, return {\"skips\": []}."
 )
 
 TIMESTAMP_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?$")
+MERGE_GAP_MS = 5000
+MAX_END_SNAP_MS = 1500
+MAX_TRAILING_GAP_MS = 6000
+RESUME_LEAD_IN_MS = 250
+MAX_EPISODE_TAIL_MS = 15000
+MAX_CREDITS_TAIL_MS = 30000
 
 
 @dataclass(frozen=True)
@@ -86,28 +98,11 @@ def parse_timestamp_value(value: Any) -> Optional[int]:
     return None
 
 
-def sanitize_skips(raw_skips: List[Dict[str, Any]], duration_ms: int, min_duration_ms: int = 5000) -> List[SkipSegment]:
-    parsed: List[SkipSegment] = []
-    for item in raw_skips:
-        if not isinstance(item, dict):
-            continue
-        start_ms = parse_timestamp_value(item.get("startMs", item.get("start_ms", item.get("start"))))
-        end_ms = parse_timestamp_value(item.get("endMs", item.get("end_ms", item.get("end"))))
-        if start_ms is None or end_ms is None:
-            continue
-        start_ms = max(0, start_ms)
-        if duration_ms > 0:
-            end_ms = min(duration_ms, end_ms)
-        if end_ms - start_ms < min_duration_ms:
-            continue
-        label = str(item.get("label", "ad")).strip().lower() or "ad"
-        summary = str(item.get("summary", "")).strip()[:120]
-        parsed.append(SkipSegment(start_ms=start_ms, end_ms=end_ms, label=label, summary=summary))
-
-    parsed.sort(key=lambda s: s.start_ms)
+def _merge_skips(segments: List[SkipSegment], merge_gap_ms: int = MERGE_GAP_MS) -> List[SkipSegment]:
+    ordered = sorted(segments, key=lambda s: s.start_ms)
     merged: List[SkipSegment] = []
-    for seg in parsed:
-        if merged and seg.start_ms <= merged[-1].end_ms + 5000:
+    for seg in ordered:
+        if merged and seg.start_ms <= merged[-1].end_ms + merge_gap_ms:
             prev = merged[-1]
             combined_summary = prev.summary
             if seg.summary and seg.summary not in prev.summary:
@@ -121,6 +116,83 @@ def sanitize_skips(raw_skips: List[Dict[str, Any]], duration_ms: int, min_durati
         else:
             merged.append(seg)
     return merged
+
+
+def _align_end_to_transcript(
+    end_ms: int,
+    label: str,
+    duration_ms: int,
+    ordered_whisper: List[Segment],
+) -> int:
+    snapped_end = end_ms
+    for seg in ordered_whisper:
+        if seg.start_ms < end_ms < seg.end_ms:
+            remaining = seg.end_ms - end_ms
+            if remaining <= MAX_END_SNAP_MS and (end_ms - seg.start_ms) >= (seg.end_ms - seg.start_ms) * 0.5:
+                snapped_end = max(snapped_end, seg.end_ms)
+    end_ms = snapped_end
+
+    if any(seg.start_ms < end_ms < seg.end_ms for seg in ordered_whisper):
+        return min(duration_ms, end_ms) if duration_ms > 0 else end_ms
+
+    next_start: Optional[int] = None
+    for seg in ordered_whisper:
+        if seg.start_ms >= end_ms:
+            next_start = seg.start_ms
+            break
+
+    if next_start is not None:
+        gap = next_start - end_ms
+        if 0 < gap <= MAX_TRAILING_GAP_MS:
+            end_ms = max(end_ms, next_start - RESUME_LEAD_IN_MS)
+    elif duration_ms > end_ms:
+        max_tail = MAX_CREDITS_TAIL_MS if label in ("credits", "outro") else MAX_EPISODE_TAIL_MS
+        if duration_ms - end_ms <= max_tail:
+            end_ms = duration_ms
+
+    return min(duration_ms, end_ms) if duration_ms > 0 else end_ms
+
+
+def sanitize_skips(
+    raw_skips: List[Dict[str, Any]],
+    duration_ms: int,
+    min_duration_ms: int = 5000,
+    whisper_segments: Optional[List[Segment]] = None,
+) -> List[SkipSegment]:
+    parsed: List[SkipSegment] = []
+    for item in raw_skips:
+        if not isinstance(item, dict):
+            continue
+        raw_start = next((item[k] for k in ("startMs", "start_ms", "start") if item.get(k) is not None), None)
+        raw_end = next((item[k] for k in ("endMs", "end_ms", "end") if item.get(k) is not None), None)
+        start_ms = parse_timestamp_value(raw_start)
+        end_ms = parse_timestamp_value(raw_end)
+        if start_ms is None or end_ms is None:
+            continue
+        start_ms = max(0, start_ms)
+        if duration_ms > 0:
+            end_ms = min(duration_ms, end_ms)
+        if end_ms <= start_ms:
+            continue
+        label = str(item.get("label", "ad")).strip().lower() or "ad"
+        summary = str(item.get("summary", "")).strip()[:120]
+        parsed.append(SkipSegment(start_ms=start_ms, end_ms=end_ms, label=label, summary=summary))
+
+    merged = [seg for seg in _merge_skips(parsed) if seg.end_ms - seg.start_ms >= min_duration_ms]
+    if not whisper_segments:
+        return merged
+
+    ordered_whisper = sorted(whisper_segments, key=lambda s: (s.start_ms, s.end_ms))
+    aligned = [
+        SkipSegment(
+            start_ms=seg.start_ms,
+            end_ms=_align_end_to_transcript(seg.end_ms, seg.label, duration_ms, ordered_whisper),
+            label=seg.label,
+            summary=seg.summary,
+        )
+        for seg in merged
+    ]
+    return _merge_skips(aligned)
 
 
 def extract_json_object(content: str) -> Dict[str, Any]:
@@ -228,5 +300,6 @@ def detect_skips(
     raw_skips = result.get("skips", [])
     if not isinstance(raw_skips, list):
         return []
-    inferred_duration = duration_ms if duration_ms > 0 else max(seg.end_ms for seg in whisper_segments)
-    return sanitize_skips(raw_skips, inferred_duration)
+    max_whisper_end = max(seg.end_ms for seg in whisper_segments)
+    inferred_duration = max(duration_ms, max_whisper_end) if duration_ms > 0 else max_whisper_end
+    return sanitize_skips(raw_skips, inferred_duration, whisper_segments=whisper_segments)

@@ -30,12 +30,14 @@ def _format_vtt_timestamp(ms: int) -> str:
 
 def _format_prompt_timestamp(ms: int) -> str:
     clamped = max(0, int(ms))
-    hours = clamped // 3600000
-    minutes = (clamped % 3600000) // 60000
-    seconds = (clamped % 60000) // 1000
+    tenths = (clamped + 50) // 100
+    hours = tenths // 36000
+    minutes = (tenths % 36000) // 600
+    seconds = (tenths % 600) // 10
+    frac = tenths % 10
     if hours > 0:
-        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-    return f"{minutes:02d}:{seconds:02d}"
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{frac}"
+    return f"{minutes:02d}:{seconds:02d}.{frac}"
 
 
 def segments_to_vtt(segments: List[Segment]) -> str:
