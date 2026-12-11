@@ -40,6 +40,14 @@
             android:summary="@string/pref_feed_playback_speed_sum"
             android:title="@string/playback_speed" />
 
+        <de.danoeh.antennapod.ui.preferences.preference.MaterialListPreference
+            android:entries="@array/spnSkipSilenceItems"
+            android:entryValues="@array/spnSkipSilenceValues"
+            android:icon="@drawable/ic_skip_24dp"
+            android:key="feedSkipSilence"
+            android:summary="@string/global_default"
+            android:title="@string/pref_skip_silence_title" />
+
         <Preference
             android:icon="@drawable/ic_skip_24dp"
             android:key="feedAutoSkip"

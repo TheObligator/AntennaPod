@@ -29,9 +29,11 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import de.danoeh.antennapod.model.feed.Feed;
+import de.danoeh.antennapod.model.feed.FeedPreferences;
 import de.danoeh.antennapod.playback.service.PlaybackController;
 import de.danoeh.antennapod.playback.service.PlaybackService;
 import de.danoeh.antennapod.playback.service.PlaybackServiceStarter;
+import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
 import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
@@ -69,6 +71,7 @@ import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
 import de.danoeh.antennapod.event.playback.BufferUpdateEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SleepTimerUpdatedEvent;
 import de.danoeh.antennapod.event.playback.SpeedChangedEvent;
 import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
@@ -692,9 +695,22 @@ public class AudioPlayerFragment extends Fragment implements
 
     public void setupOptionsMenu() {
         toolbar.getMenu().findItem(R.id.open_feed_item).setVisible(true);
+        MenuItem skipSilenceItem = toolbar.getMenu().findItem(R.id.skip_silence_item);
+        if (skipSilenceItem != null && currentMedia != null) {
+            skipSilenceItem.setChecked(PlaybackSpeedUtils.getCurrentSkipSilencePreference(currentMedia)
+                    == FeedPreferences.SkipSilence.AGGRESSIVE);
+        }
         FeedItemMenuHandler.onPrepareMenu(toolbar.getMenu(),
                 Collections.singletonList(currentMedia.getItem()));
         ((CastEnabledActivity) getActivity()).requestCastButton(toolbar.getMenu());
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void updateSkipSilence(SkipSilenceChangedEvent event) {
+        MenuItem skipSilenceItem = toolbar.getMenu().findItem(R.id.skip_silence_item);
+        if (skipSilenceItem != null) {
+            skipSilenceItem.setChecked(event.isSkipSilence());
+        }
     }
 
     @Override
@@ -711,6 +727,19 @@ public class AudioPlayerFragment extends Fragment implements
         final int itemId = item.getItemId();
         if (itemId == R.id.disable_sleeptimer_item || itemId == R.id.set_sleeptimer_item) {
             new SleepTimerDialog().show(getChildFragmentManager(), "SleepTimerDialog");
+            return true;
+        } else if (itemId == R.id.skip_silence_item) {
+            boolean newSkipSilence = !item.isChecked();
+            item.setChecked(newSkipSilence);
+            PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(newSkipSilence);
+            if (BuildConfig.USE_MEDIA3_PLAYBACK_SERVICE) {
+                PlaybackController.bindToMedia3Service(getContext(), mediaController ->
+                        mediaController.sendCustomCommand(MediaLibrarySessionCallback.SESSION_COMMAND_SKIP_SILENCE,
+                                MediaLibrarySessionCallback.createBundle(newSkipSilence)));
+            } else {
+                PlaybackController.bindToService(getActivity(), playbackService ->
+                        playbackService.setSkipSilence(newSkipSilence));
+            }
             return true;
         } else if (itemId == R.id.transcript_item) {
             new TranscriptDialogFragment().show(

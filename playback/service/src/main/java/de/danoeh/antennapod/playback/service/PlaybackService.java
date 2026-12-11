@@ -94,8 +94,10 @@ import de.danoeh.antennapod.event.PlayerErrorEvent;
 import de.danoeh.antennapod.event.playback.BufferUpdateEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SleepTimerUpdatedEvent;
 import de.danoeh.antennapod.event.settings.SkipIntroEndingChangedEvent;
+import de.danoeh.antennapod.event.settings.SkipSilencePresetChangedEvent;
 import de.danoeh.antennapod.event.settings.SpeedPresetChangedEvent;
 import de.danoeh.antennapod.event.settings.VolumeAdaptionChangedEvent;
 import de.danoeh.antennapod.model.feed.Chapter;
@@ -113,6 +115,7 @@ import de.danoeh.antennapod.playback.cast.CastStateListener;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.appstartintent.MainActivityStarter;
 import de.danoeh.antennapod.ui.appstartintent.VideoPlayerActivityStarter;
+import de.danoeh.antennapod.ui.episodes.PlaybackSpeedUtils;
 import io.reactivex.rxjava3.core.Completable;
 import io.reactivex.rxjava3.core.Observable;
 import io.reactivex.rxjava3.core.Single;
@@ -1695,13 +1698,31 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                 } else {
                     setSpeed(event.getSpeed());
                 }
-                if (event.getSkipSilence() == FeedPreferences.SkipSilence.GLOBAL) {
-                    setSkipSilence(UserPreferences.isSkipSilence());
-                } else {
-                    setSkipSilence(event.getSkipSilence() == FeedPreferences.SkipSilence.AGGRESSIVE);
-                }
             }
         }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    @SuppressWarnings("unused")
+    public void skipSilencePresetChanged(SkipSilencePresetChangedEvent event) {
+        if (mediaPlayer == null || !(getPlayable() instanceof FeedMedia)) {
+            return;
+        }
+        FeedMedia playable = (FeedMedia) getPlayable();
+        if (!event.isGlobal()) {
+            if (playable.getItem() == null || playable.getItem().getFeed() == null
+                    || playable.getItem().getFeed().getId() != event.getFeedId()) {
+                return;
+            }
+            if (event.getSkipSilence() != null) {
+                playable.getItem().getFeed().getPreferences().setFeedSkipSilence(event.getSkipSilence());
+            }
+            PlaybackPreferences.clearCurrentlyPlayingTemporarySkipSilence();
+        }
+        boolean enabled = PlaybackSpeedUtils.getCurrentSkipSilencePreference(playable)
+                == FeedPreferences.SkipSilence.AGGRESSIVE;
+        mediaPlayer.setPlaybackParams(getCurrentPlaybackSpeed(), enabled);
+        EventBus.getDefault().post(new SkipSilenceChangedEvent(enabled));
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -1759,6 +1780,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     public void setSkipSilence(boolean skipSilence) {
         PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(skipSilence);
         mediaPlayer.setPlaybackParams(getCurrentPlaybackSpeed(), skipSilence);
+        EventBus.getDefault().post(new SkipSilenceChangedEvent(skipSilence));
     }
 
     public float getCurrentPlaybackSpeed() {

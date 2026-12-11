@@ -12,6 +12,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
+import de.danoeh.antennapod.event.settings.SkipSilencePresetChangedEvent;
 import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
@@ -81,9 +82,17 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
         final Activity activity = getActivity();
 
         findPreference(PREF_PLAYBACK_SPEED_LAUNCHER).setOnPreferenceClickListener(preference -> {
-            new VariableSpeedDialog().show(getChildFragmentManager(), null);
+            VariableSpeedDialog.newInstance(false).show(getChildFragmentManager(), null);
             return true;
         });
+        Preference skipSilencePref = findPreference(UserPreferences.PREF_PLAYBACK_SKIP_SILENCE);
+        if (skipSilencePref != null) {
+            skipSilencePref.setOnPreferenceChangeListener((preference, newValue) -> {
+                UserPreferences.setSkipSilence(Boolean.TRUE.equals(newValue));
+                EventBus.getDefault().post(SkipSilencePresetChangedEvent.forGlobal());
+                return true;
+            });
+        }
         findPreference(PREF_PLAYBACK_REWIND_DELTA_LAUNCHER).setOnPreferenceClickListener(preference -> {
             SkipPreferenceDialog.showSkipPreference(activity, SkipPreferenceDialog.SkipDirection.SKIP_REWIND, null);
             return true;

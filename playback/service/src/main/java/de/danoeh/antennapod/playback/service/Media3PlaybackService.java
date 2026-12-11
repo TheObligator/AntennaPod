@@ -37,7 +37,9 @@ import de.danoeh.antennapod.event.playback.BufferUpdateEvent;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
 import de.danoeh.antennapod.event.playback.SleepTimerUpdatedEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SpeedChangedEvent;
+import de.danoeh.antennapod.event.settings.SkipSilencePresetChangedEvent;
 import de.danoeh.antennapod.model.feed.Chapter;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
@@ -324,6 +326,7 @@ public class Media3PlaybackService extends MediaLibraryService {
                 boolean enabled = MediaLibrarySessionCallback.getBoolean(args, false);
                 PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(enabled);
                 exoPlayer.setSkipSilenceEnabled(enabled);
+                EventBus.getDefault().post(new SkipSilenceChangedEvent(enabled));
                 return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
             } else if (customCommand.customAction.equals(SESSION_COMMAND_SET_SLEEP_TIMER.customAction)) {
                 startSleepTimer(SleepTimerPreferences.timerMillisOrEpisodes());
@@ -633,6 +636,9 @@ public class Media3PlaybackService extends MediaLibraryService {
 
     @OptIn(markerClass = UnstableApi.class)
     private void switchToPlayable(FeedMedia media) {
+        if (PlaybackPreferences.getCurrentlyPlayingFeedMediaId() != media.getId()) {
+            PlaybackPreferences.clearCurrentlyPlayingTemporaryPlaybackSettings();
+        }
         currentPlayable = media;
         loadSkipSegments(media);
         playbackStartPosition = Math.max(currentPlayable.getPosition(), 0);
@@ -642,8 +648,8 @@ public class Media3PlaybackService extends MediaLibraryService {
         player.setPlaybackSpeed(speed);
         boolean enabled = PlaybackSpeedUtils.getCurrentSkipSilencePreference(currentPlayable)
                 == FeedPreferences.SkipSilence.AGGRESSIVE;
-        PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(enabled);
         exoPlayer.setSkipSilenceEnabled(enabled);
+        EventBus.getDefault().post(new SkipSilenceChangedEvent(enabled));
         if (currentPlayable.getItem() != null && currentPlayable.getItem().getFeed() != null) {
             volumeAdaptionFactor = currentPlayable.getItem().getFeed()
                     .getPreferences().getVolumeAdaptionSetting().getAdaptionFactor();
@@ -968,6 +974,29 @@ public class Media3PlaybackService extends MediaLibraryService {
             long currentLeft = sleepTimer.getTimeLeft().getDisplayValue();
             sleepTimer.updateRemainingTime(currentLeft + additionalTime);
         }
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    @SuppressWarnings("unused")
+    public void onSkipSilencePresetChanged(SkipSilencePresetChangedEvent event) {
+        if (currentPlayable == null) {
+            return;
+        }
+        if (!event.isGlobal()) {
+            if (currentPlayable.getItem() == null || currentPlayable.getItem().getFeed() == null
+                    || currentPlayable.getItem().getFeed().getId() != event.getFeedId()) {
+                return;
+            }
+            if (event.getSkipSilence() != null) {
+                currentPlayable.getItem().getFeed().getPreferences().setFeedSkipSilence(event.getSkipSilence());
+            }
+            PlaybackPreferences.clearCurrentlyPlayingTemporarySkipSilence();
+        }
+        boolean enabled = PlaybackSpeedUtils.getCurrentSkipSilencePreference(currentPlayable)
+                == FeedPreferences.SkipSilence.AGGRESSIVE;
+        exoPlayer.setSkipSilenceEnabled(enabled);
+        EventBus.getDefault().post(new SkipSilenceChangedEvent(enabled));
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)

@@ -30,6 +30,7 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.databinding.PlaybackSpeedFeedSettingDialogBinding;
 import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.settings.SkipIntroEndingChangedEvent;
+import de.danoeh.antennapod.event.settings.SkipSilencePresetChangedEvent;
 import de.danoeh.antennapod.event.settings.SpeedPresetChangedEvent;
 import de.danoeh.antennapod.event.settings.VolumeAdaptionChangedEvent;
 import de.danoeh.antennapod.model.feed.Feed;
@@ -42,6 +43,7 @@ import de.danoeh.antennapod.net.download.serviceinterface.FeedUpdateManager;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
 import de.danoeh.antennapod.storage.database.FeedDatabaseWriter;
+import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.screen.synchronization.AuthenticationDialog;
 import de.danoeh.antennapod.ui.screen.feed.RenameFeedDialog;
@@ -70,6 +72,7 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
     private static final String PREF_AUTO_DELETE = "autoDelete";
     private static final String PREF_NEW_EPISODES_ACTION = "feedNewEpisodesAction";
     private static final String PREF_FEED_PLAYBACK_SPEED = "feedPlaybackSpeed";
+    private static final String PREF_FEED_SKIP_SILENCE = "feedSkipSilence";
     private static final String PREF_AUTO_SKIP = "feedAutoSkip";
     private static final String PREF_NOTIFICATION = "episodeNotification";
     private static final String PREF_RENAME = "rename";
@@ -143,6 +146,7 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
                     feedPreferences = feed.getPreferences();
 
                     setupPreferences();
+                    updateSkipSilenceSummary();
                     updateAutoDeleteSummary();
                     updateAutoDownloadEnabledSummary();
                     updateNewEpisodesActionSummary();
@@ -186,6 +190,16 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
             return false;
         });
         findPreference(PREF_FEED_PLAYBACK_SPEED).setOnPreferenceClickListener(this::showPlaybackSpeedDialog);
+        findPreference(PREF_FEED_SKIP_SILENCE).setOnPreferenceChangeListener((preference, newValue) -> {
+            FeedPreferences.SkipSilence newSkipSilence =
+                    FeedPreferences.SkipSilence.fromCode(Integer.parseInt((String) newValue));
+            feedPreferences.setFeedSkipSilence(newSkipSilence);
+            DBWriter.setFeedPreferences(feedPreferences);
+            PlaybackPreferences.clearCurrentlyPlayingTemporarySkipSilenceForFeed(feed.getId());
+            updateSkipSilenceSummary();
+            EventBus.getDefault().post(SkipSilencePresetChangedEvent.forFeed(feed.getId(), newSkipSilence));
+            return false;
+        });
         findPreference(PREF_EPISODE_FILTER).setOnPreferenceClickListener(preference -> {
             new EpisodeFilterDialog(getContext(), feedPreferences.getFilter()) {
                 @Override
@@ -337,6 +351,19 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
         });
     }
 
+    private void updateSkipSilenceSummary() {
+        ListPreference skipSilencePreference = findPreference(PREF_FEED_SKIP_SILENCE);
+        boolean isEnabledGlobally = UserPreferences.isSkipSilence();
+        String summary = switch (feedPreferences.getFeedSkipSilence()) {
+            case GLOBAL -> getString(R.string.global_default_with_value,
+                    getString(isEnabledGlobally ? R.string.enabled : R.string.disabled));
+            case AGGRESSIVE -> getString(R.string.enabled);
+            case OFF -> getString(R.string.disabled);
+        };
+        skipSilencePreference.setSummary(summary);
+        skipSilencePreference.setValue("" + feedPreferences.getFeedSkipSilence().code);
+    }
+
     private void updateAutoDeleteSummary() {
         ListPreference autoDeletePreference = findPreference(PREF_AUTO_DELETE);
         boolean isEnabledGlobally = feed.isLocalFeed()
@@ -482,18 +509,12 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
             viewBinding.seekBar.setEnabled(!isChecked);
             viewBinding.seekBar.setAlpha(isChecked ? 0.4f : 1f);
             viewBinding.currentSpeedLabel.setAlpha(isChecked ? 0.4f : 1f);
-
-            viewBinding.skipSilenceFeed.setEnabled(!isChecked);
-            viewBinding.skipSilenceFeed.setAlpha(isChecked ? 0.4f : 1f);
         });
         float speed = feedPreferences.getFeedPlaybackSpeed();
         boolean isGlobal = speed == FeedPreferences.SPEED_USE_GLOBAL;
         viewBinding.useGlobalCheckbox.setChecked(isGlobal);
         viewBinding.seekBar.updateSpeed(isGlobal ? 1 : speed);
         viewBinding.currentSpeedLabel.setText(String.format(Locale.getDefault(), "%.2fx", isGlobal ? 1 : speed));
-        FeedPreferences.SkipSilence skipSilence = feedPreferences.getFeedSkipSilence();
-        viewBinding.skipSilenceFeed.setChecked(!isGlobal
-                && skipSilence == FeedPreferences.SkipSilence.AGGRESSIVE);
         new MaterialAlertDialogBuilder(getContext())
                 .setTitle(R.string.playback_speed)
                 .setView(viewBinding.getRoot())
@@ -501,15 +522,6 @@ public class FeedSettingsPreferenceFragment extends PreferenceFragmentCompat {
                     float newSpeed = viewBinding.useGlobalCheckbox.isChecked()
                             ? FeedPreferences.SPEED_USE_GLOBAL : viewBinding.seekBar.getCurrentSpeed();
                     feedPreferences.setFeedPlaybackSpeed(newSpeed);
-                    FeedPreferences.SkipSilence newSkipSilence;
-                    if (viewBinding.useGlobalCheckbox.isChecked()) {
-                        newSkipSilence = FeedPreferences.SkipSilence.GLOBAL;
-                    } else if (viewBinding.skipSilenceFeed.isChecked()) {
-                        newSkipSilence = FeedPreferences.SkipSilence.AGGRESSIVE;
-                    } else {
-                        newSkipSilence = FeedPreferences.SkipSilence.OFF;
-                    }
-                    feedPreferences.setFeedSkipSilence(newSkipSilence);
                     DBWriter.setFeedPreferences(feedPreferences);
                     EventBus.getDefault().post(new SpeedPresetChangedEvent(feedPreferences.getFeedPlaybackSpeed(),
                             feed.getId(), feedPreferences.getFeedSkipSilence()));

@@ -31,6 +31,7 @@ import de.danoeh.antennapod.event.MessageEvent;
 import de.danoeh.antennapod.event.PlayerErrorEvent;
 import de.danoeh.antennapod.event.playback.BufferUpdateEvent;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SleepTimerUpdatedEvent;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
@@ -443,7 +444,19 @@ public class VideoplayerActivity extends CastEnabledActivity
 
         menu.findItem(R.id.player_switch_to_audio_only).setVisible(true);
         menu.findItem(R.id.playback_speed).setVisible(true);
+        MenuItem skipSilenceItem = menu.findItem(R.id.skip_silence_item);
+        if (skipSilenceItem != null) {
+            skipSilenceItem.setChecked(controller.getCurrentPlaybackSkipSilence());
+        }
         menu.findItem(R.id.player_show_chapters).setVisible(true);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void updateSkipSilence(SkipSilenceChangedEvent event) {
+        MenuItem skipSilenceItem = viewBinding.controlsView.getToolbar().getMenu().findItem(R.id.skip_silence_item);
+        if (skipSilenceItem != null) {
+            skipSilenceItem.setChecked(event.isSkipSilence());
+        }
     }
 
     @Override
@@ -488,6 +501,10 @@ public class VideoplayerActivity extends CastEnabledActivity
             shareDialog.show(getSupportFragmentManager(), "ShareEpisodeDialog");
         } else if (item.getItemId() == R.id.playback_speed) {
             new VariableSpeedDialog().show(getSupportFragmentManager(), null);
+        } else if (item.getItemId() == R.id.skip_silence_item) {
+            boolean newSkipSilence = !item.isChecked();
+            item.setChecked(newSkipSilence);
+            controller.setSkipSilence(newSkipSilence);
         } else {
             return false;
         }

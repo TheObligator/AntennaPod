@@ -27,6 +27,18 @@
         <item>0</item>
     </string-array>
 
+    <string-array name="spnSkipSilenceItems">
+        <item>@string/global_default</item>
+        <item>@string/enabled</item>
+        <item>@string/disabled</item>
+    </string-array>
+
+    <string-array name="spnSkipSilenceValues">
+        <item>1</item>
+        <item>2</item>
+        <item>0</item>
+    </string-array>
+
     <string-array name="spnVolumeAdaptationItems">
         <item>@string/feed_volume_reduction_heavy</item>
         <item>@string/feed_volume_reduction_light</item>

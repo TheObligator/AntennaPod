@@ -19,10 +19,12 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.snackbar.Snackbar;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.ui.common.ThemeUtils;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SpeedChangedEvent;
 import de.danoeh.antennapod.playback.base.BuildConfig;
 import de.danoeh.antennapod.playback.service.PlaybackController;
 import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
+import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.common.ItemOffsetDecoration;
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
@@ -41,6 +43,7 @@ import java.util.Locale;
 
 public class VariableSpeedDialog extends BottomSheetDialogFragment {
     private static final String TAG = "VariableSpeedDialog";
+    private static final String ARG_SHOW_SKIP_SILENCE = "show_skip_silence";
     private SpeedSelectionAdapter adapter;
     private PlaybackController controller;
     private final List<Float> selectedSpeeds;
@@ -54,6 +57,14 @@ public class VariableSpeedDialog extends BottomSheetDialogFragment {
         DecimalFormatSymbols format = new DecimalFormatSymbols(Locale.US);
         format.setDecimalSeparator('.');
         selectedSpeeds = new ArrayList<>(UserPreferences.getPlaybackSpeedArray());
+    }
+
+    public static VariableSpeedDialog newInstance(boolean showSkipSilence) {
+        VariableSpeedDialog dialog = new VariableSpeedDialog();
+        Bundle args = new Bundle();
+        args.putBoolean(ARG_SHOW_SKIP_SILENCE, showSkipSilence);
+        dialog.setArguments(args);
+        return dialog;
     }
 
     @Override
@@ -110,8 +121,15 @@ public class VariableSpeedDialog extends BottomSheetDialogFragment {
         addCurrentSpeedChip.setText(String.format(Locale.getDefault(), "%1$.2f", event.getNewSpeed()));
     }
 
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void updateSkipSilence(SkipSilenceChangedEvent event) {
+        updateSkipSilence(event.isSkipSilence());
+    }
+
     public void updateSkipSilence(boolean skipSilence) {
-        skipSilenceCheckbox.setChecked(skipSilence);
+        if (skipSilenceCheckbox != null) {
+            skipSilenceCheckbox.setChecked(skipSilence);
+        }
     }
 
     @Nullable
@@ -144,9 +162,11 @@ public class VariableSpeedDialog extends BottomSheetDialogFragment {
         addCurrentSpeedChip.setOnClickListener(v -> addCurrentSpeed());
 
         skipSilenceCheckbox = root.findViewById(R.id.skipSilence);
-        skipSilenceCheckbox.setChecked(UserPreferences.isSkipSilence());
-        skipSilenceCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            UserPreferences.setSkipSilence(isChecked);
+        boolean showSkipSilence = getArguments() == null || getArguments().getBoolean(ARG_SHOW_SKIP_SILENCE, true);
+        skipSilenceCheckbox.setVisibility(showSkipSilence ? View.VISIBLE : View.GONE);
+        skipSilenceCheckbox.setOnClickListener(v -> {
+            boolean isChecked = skipSilenceCheckbox.isChecked();
+            PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(isChecked);
             if (BuildConfig.USE_MEDIA3_PLAYBACK_SERVICE) {
                 PlaybackController.bindToMedia3Service(getContext(), mediaController ->
                         mediaController.sendCustomCommand(MediaLibrarySessionCallback.SESSION_COMMAND_SKIP_SILENCE,

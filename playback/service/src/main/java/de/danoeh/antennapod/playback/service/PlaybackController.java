@@ -26,6 +26,7 @@ import de.danoeh.antennapod.storage.database.DBWriter;
 import de.danoeh.antennapod.event.playback.PlaybackPositionEvent;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.event.playback.PlaybackServiceEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.event.playback.SpeedChangedEvent;
 import de.danoeh.antennapod.model.feed.FeedPreferences;
 import de.danoeh.antennapod.model.playback.MediaType;
@@ -424,6 +425,9 @@ public abstract class PlaybackController {
     public void setSkipSilence(boolean skipSilence) {
         if (playbackService != null) {
             playbackService.setSkipSilence(skipSilence);
+        } else {
+            PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(skipSilence);
+            EventBus.getDefault().post(new SkipSilenceChangedEvent(skipSilence));
         }
     }
 
