@@ -24,14 +24,18 @@ import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.databinding.Media3VideoPlayerActivityBinding;
 import de.danoeh.antennapod.event.FeedItemEvent;
+import de.danoeh.antennapod.event.playback.SkipSilenceChangedEvent;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.FeedPreferences;
 import de.danoeh.antennapod.playback.service.Media3PlaybackService;
 import de.danoeh.antennapod.playback.service.PlaybackController;
+import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
 import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
 import de.danoeh.antennapod.ui.appstartintent.MainActivityStarter;
 import de.danoeh.antennapod.ui.common.IntentUtils;
+import de.danoeh.antennapod.ui.episodes.PlaybackSpeedUtils;
 import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
 import de.danoeh.antennapod.ui.screen.chapter.ChaptersFragment;
 import de.danoeh.antennapod.ui.screen.playback.SleepTimerDialog;
@@ -265,6 +269,12 @@ public class Media3VideoPlayerActivity extends AppCompatActivity implements Tool
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(media -> {
                     currentMedia = media;
+                    MenuItem skipSilenceItem = viewBinding.controlsView.getToolbar().getMenu()
+                            .findItem(R.id.skip_silence_item);
+                    if (skipSilenceItem != null) {
+                        skipSilenceItem.setChecked(PlaybackSpeedUtils.getCurrentSkipSilencePreference(currentMedia)
+                                == FeedPreferences.SkipSilence.AGGRESSIVE);
+                    }
                     FeedItemMenuHandler.onPrepareMenu(viewBinding.controlsView.getToolbar().getMenu(),
                              Collections.singletonList(currentMedia.getItem()));
                 });
@@ -292,6 +302,14 @@ public class Media3VideoPlayerActivity extends AppCompatActivity implements Tool
         } else if (item.getItemId() == R.id.playback_speed) {
             new VariableSpeedDialog().show(getSupportFragmentManager(), null);
             return true;
+        } else if (item.getItemId() == R.id.skip_silence_item) {
+            boolean newSkipSilence = !item.isChecked();
+            item.setChecked(newSkipSilence);
+            PlaybackPreferences.setCurrentlyPlayingTemporarySkipSilence(newSkipSilence);
+            PlaybackController.bindToMedia3Service(this, controller ->
+                    controller.sendCustomCommand(MediaLibrarySessionCallback.SESSION_COMMAND_SKIP_SILENCE,
+                            MediaLibrarySessionCallback.createBundle(newSkipSilence)));
+            return true;
         }
 
         if (currentMedia == null) {
@@ -313,6 +331,14 @@ public class Media3VideoPlayerActivity extends AppCompatActivity implements Tool
             return false;
         }
         return true;
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void updateSkipSilence(SkipSilenceChangedEvent event) {
+        MenuItem skipSilenceItem = viewBinding.controlsView.getToolbar().getMenu().findItem(R.id.skip_silence_item);
+        if (skipSilenceItem != null) {
+            skipSilenceItem.setChecked(event.isSkipSilence());
+        }
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)

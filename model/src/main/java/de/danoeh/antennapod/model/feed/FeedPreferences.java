@@ -338,10 +338,7 @@ public class FeedPreferences implements Serializable {
     }
 
     public SkipSilence getFeedSkipSilence() {
-        if (feedPlaybackSpeed == SPEED_USE_GLOBAL) {
-            return SkipSilence.GLOBAL;
-        }
-        return feedSkipSilence;
+        return feedSkipSilence != null ? feedSkipSilence : SkipSilence.GLOBAL;
     }
 
     public Set<String> getTags() {

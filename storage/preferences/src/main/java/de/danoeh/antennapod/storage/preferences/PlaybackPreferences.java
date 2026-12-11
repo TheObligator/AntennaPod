@@ -165,6 +165,16 @@ public abstract class PlaybackPreferences {
         editor.apply();
     }
 
+    public static void clearCurrentlyPlayingTemporarySkipSilence() {
+        prefs.edit().remove(PREF_CURRENTLY_PLAYING_TEMPORARY_SKIP_SILENCE).apply();
+    }
+
+    public static void clearCurrentlyPlayingTemporarySkipSilenceForFeed(long feedId) {
+        if (prefs.getLong(PREF_CURRENTLY_PLAYING_FEED_ID, NO_MEDIA_PLAYING) == feedId) {
+            clearCurrentlyPlayingTemporarySkipSilence();
+        }
+    }
+
     public static void clearCurrentlyPlayingTemporaryPlaybackSettings() {
         SharedPreferences.Editor editor = prefs.edit();
         editor.remove(PREF_CURRENTLY_PLAYING_TEMPORARY_PLAYBACK_SPEED);

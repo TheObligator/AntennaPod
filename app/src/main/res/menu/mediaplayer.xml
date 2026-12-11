@@ -44,6 +44,13 @@
     </item>
 
     <item
+        android:id="@+id/skip_silence_item"
+        android:checkable="true"
+        android:title="@string/pref_skip_silence_title"
+        custom:showAsAction="never">
+    </item>
+
+    <item
         android:id="@+id/open_feed_item"
         android:icon="@drawable/ic_feed"
         custom:showAsAction="collapseActionView"
