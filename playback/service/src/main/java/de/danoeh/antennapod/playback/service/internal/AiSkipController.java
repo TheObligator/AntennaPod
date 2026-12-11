@@ -109,4 +109,160 @@ public class AiSkipController {
         }
         return null;
     }
+
+    public synchronized long seekForwardPosition(long positionMs, long deltaMs, long durationMs) {
+        long clampedDelta = Math.max(0L, deltaMs);
+        if (!UserPreferences.isAiSkipEnabled()) {
+            return Math.max(0L, positionMs) + clampedDelta;
+        }
+        return calculateSeekTarget(segments, positionMs, clampedDelta, durationMs,
+                UserPreferences.getAiSkipStartAdjustmentMs(),
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                UserPreferences.getAiSkipChainGapMs());
+    }
+
+    public synchronized long seekBackPosition(long positionMs, long deltaMs, long durationMs) {
+        long clampedDelta = Math.max(0L, deltaMs);
+        if (!UserPreferences.isAiSkipEnabled()) {
+            return Math.max(0L, positionMs - clampedDelta);
+        }
+        long startAdjustmentMs = UserPreferences.getAiSkipStartAdjustmentMs();
+        long target = calculateSeekTarget(segments, positionMs, -clampedDelta, durationMs,
+                startAdjustmentMs,
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                UserPreferences.getAiSkipChainGapMs());
+        resetSkippedSegmentsAfter(target, startAdjustmentMs);
+        return target;
+    }
+
+    public static long calculateSeekTarget(@Nullable List<SkipSegment> segments,
+                                           long positionMs, long deltaMs, long durationMs) {
+        if (!UserPreferences.isAiSkipEnabled()) {
+            return Math.max(0L, positionMs + deltaMs);
+        }
+        return calculateSeekTarget(segments, positionMs, deltaMs, durationMs,
+                UserPreferences.getAiSkipStartAdjustmentMs(),
+                UserPreferences.getAiSkipEndAdjustmentMs(),
+                UserPreferences.getAiSkipChainGapMs());
+    }
+
+    public static long calculateSeekTarget(@Nullable List<SkipSegment> segments,
+                                           long positionMs, long deltaMs, long durationMs,
+                                           long startAdjustmentMs, long endAdjustmentMs, long chainGapMs) {
+        long pos = Math.max(0L, positionMs);
+        if (deltaMs == 0L) {
+            return pos;
+        }
+        if (segments == null || segments.isEmpty() || durationMs <= 0L) {
+            return Math.max(0L, pos + deltaMs);
+        }
+        List<long[]> ranges = buildEffectiveRanges(segments, durationMs,
+                startAdjustmentMs, endAdjustmentMs, chainGapMs);
+        if (ranges.isEmpty()) {
+            return Math.max(0L, pos + deltaMs);
+        }
+        if (deltaMs > 0L) {
+            long remaining = deltaMs;
+            for (long[] range : ranges) {
+                long start = range[0];
+                long end = range[1];
+                if (end <= pos) {
+                    continue;
+                }
+                if (pos >= start) {
+                    pos = end;
+                    continue;
+                }
+                long beforeGap = start - pos;
+                if (remaining < beforeGap) {
+                    pos += remaining;
+                    remaining = 0L;
+                    break;
+                }
+                remaining -= beforeGap;
+                pos = end;
+            }
+            return pos + remaining;
+        }
+        long remaining = -deltaMs;
+        for (int i = ranges.size() - 1; i >= 0; i--) {
+            long[] range = ranges.get(i);
+            long start = range[0];
+            long end = range[1];
+            if (start >= pos) {
+                continue;
+            }
+            if (pos <= end) {
+                pos = start;
+                continue;
+            }
+            long afterGap = pos - end;
+            if (remaining <= afterGap) {
+                pos -= remaining;
+                remaining = 0L;
+                break;
+            }
+            remaining -= afterGap;
+            pos = start;
+        }
+        pos = Math.max(0L, pos - remaining);
+        if (pos == 0L && ranges.get(0)[0] == 0L && ranges.get(0)[1] < durationMs) {
+            pos = ranges.get(0)[1];
+        }
+        return pos;
+    }
+
+    private void resetSkippedSegmentsAfter(long targetPositionMs, long startAdjustmentMs) {
+        if (skippedSegmentStarts.isEmpty()) {
+            return;
+        }
+        for (SkipSegment segment : segments) {
+            long adjustedStart = Math.max(0L, segment.getStartMs() - startAdjustmentMs);
+            if (adjustedStart >= targetPositionMs) {
+                skippedSegmentStarts.remove(segment.getStartMs());
+            }
+        }
+    }
+
+    private static List<long[]> buildEffectiveRanges(@NonNull List<SkipSegment> segments, long durationMs,
+                                                     long startAdjustmentMs, long endAdjustmentMs, long chainGapMs) {
+        long effChainGap = Math.max(0L, chainGapMs);
+        List<SkipSegment> sorted = new ArrayList<>(segments);
+        Collections.sort(sorted, (a, b) -> Long.compare(a.getStartMs(), b.getStartMs()));
+        List<long[]> merged = new ArrayList<>();
+        int i = 0;
+        while (i < sorted.size()) {
+            SkipSegment first = sorted.get(i);
+            long rawStart = first.getStartMs();
+            long rawMergedEnd = Math.min(first.getEndMs(), durationMs);
+            int j = i + 1;
+            while (j < sorted.size()) {
+                SkipSegment next = sorted.get(j);
+                long currentEffectiveEnd = Math.min(durationMs, Math.max(0L, rawMergedEnd + endAdjustmentMs));
+                long nextEffectiveStart = Math.max(0L, next.getStartMs() - startAdjustmentMs);
+                if (next.getStartMs() > rawMergedEnd + effChainGap && nextEffectiveStart > currentEffectiveEnd) {
+                    break;
+                }
+                long nextEnd = Math.min(next.getEndMs(), durationMs);
+                if (nextEnd > rawMergedEnd) {
+                    rawMergedEnd = nextEnd;
+                }
+                j++;
+            }
+            long adjustedStart = Math.max(0L, rawStart - startAdjustmentMs);
+            long adjustedEnd = Math.min(durationMs, Math.max(0L, rawMergedEnd + endAdjustmentMs));
+            if (adjustedEnd - adjustedStart > MIN_REMAINING_TO_SKIP_MS) {
+                if (!merged.isEmpty() && adjustedStart <= merged.get(merged.size() - 1)[1]) {
+                    long[] prev = merged.get(merged.size() - 1);
+                    if (adjustedEnd > prev[1]) {
+                        prev[1] = adjustedEnd;
+                    }
+                } else {
+                    merged.add(new long[]{adjustedStart, adjustedEnd});
+                }
+            }
+            i = j;
+        }
+        return merged;
+    }
 }

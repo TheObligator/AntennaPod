@@ -405,4 +405,87 @@ public class AiSkipControllerTest {
         assertTrue(UserPreferences.getAiSkipPendingReparseMediaIds().isEmpty());
         SkipSegmentStorage.clearAllForMedia(media.getId(), media);
     }
+
+    @Test
+    public void testSeekForwardSkipsOverAds() {
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(71L, Arrays.asList(
+                new SkipSegment(100000L, 160000L, "sponsor", "Ad 1"),
+                new SkipSegment(170000L, 200000L, "ad", "Ad 2"),
+                new SkipSegment(280000L, 300000L, "ad", "Outro")
+        ));
+
+        assertEquals(80000L, controller.seekForwardPosition(50000L, 30000L, 300000L));
+        assertEquals(160000L, controller.seekForwardPosition(70000L, 30000L, 300000L));
+        assertEquals(165000L, controller.seekForwardPosition(85000L, 20000L, 300000L));
+        assertEquals(205000L, controller.seekForwardPosition(85000L, 30000L, 300000L));
+        assertEquals(220000L, controller.seekForwardPosition(120000L, 30000L, 300000L));
+        assertTrue(controller.seekForwardPosition(275000L, 10000L, 300000L) >= 300000L);
+        assertEquals(300000L, controller.seekForwardPosition(270000L, 10000L, 300000L));
+
+        UserPreferences.setAiSkipEnabled(false);
+        assertEquals(115000L, controller.seekForwardPosition(85000L, 30000L, 300000L));
+    }
+
+    @Test
+    public void testSeekBackSkipsOverAdsAndRearmsSkippedSegments() {
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(72L, Arrays.asList(
+                new SkipSegment(100000L, 160000L, "sponsor", "Ad 1"),
+                new SkipSegment(163000L, 190000L, "ad", "Ad 2")
+        ));
+
+        SkipSegment skipped = controller.findSegmentToSkip(101000L, 300000L);
+        assertNotNull(skipped);
+        assertEquals(190000L, skipped.getEndMs());
+        assertNull(controller.findSegmentToSkip(105000L, 300000L));
+
+        assertEquals(200000L, controller.seekBackPosition(210000L, 10000L, 300000L));
+        assertEquals(190000L, controller.seekBackPosition(200000L, 10000L, 300000L));
+        assertEquals(95000L, controller.seekBackPosition(195000L, 10000L, 300000L));
+
+        SkipSegment rearmed = controller.findSegmentToSkip(101000L, 300000L);
+        assertNotNull(rearmed);
+        assertEquals(190000L, rearmed.getEndMs());
+
+        assertEquals(90000L, controller.seekBackPosition(190000L, 10000L, 300000L));
+        assertEquals(90000L, controller.seekBackPosition(130000L, 10000L, 300000L));
+
+        UserPreferences.setAiSkipEnabled(false);
+        assertEquals(185000L, controller.seekBackPosition(195000L, 10000L, 300000L));
+    }
+
+    @Test
+    public void testSeekBackClampsToEndOfIntroAd() {
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(73L, Collections.singletonList(
+                new SkipSegment(0L, 60000L, "sponsor", "Intro")
+        ));
+
+        assertEquals(65000L, controller.seekBackPosition(75000L, 10000L, 300000L));
+        assertEquals(60000L, controller.seekBackPosition(65000L, 10000L, 300000L));
+        assertEquals(60000L, controller.seekBackPosition(60000L, 10000L, 300000L));
+    }
+
+    @Test
+    public void testSeekForwardAndBackRespectAdjustmentsAndOverReducedSegments() {
+        UserPreferences.setAiSkipStartAdjustmentMs(2000);
+        UserPreferences.setAiSkipEndAdjustmentMs(3000);
+        AiSkipController controller = new AiSkipController();
+        controller.setSegments(74L, Collections.singletonList(
+                new SkipSegment(100000L, 160000L, "sponsor", "Adjusted")
+        ));
+
+        assertEquals(168000L, controller.seekForwardPosition(93000L, 10000L, 300000L));
+        assertEquals(93000L, controller.seekBackPosition(168000L, 10000L, 300000L));
+
+        UserPreferences.setAiSkipStartAdjustmentMs(-5000);
+        UserPreferences.setAiSkipEndAdjustmentMs(-5000);
+        AiSkipController overReduced = new AiSkipController();
+        overReduced.setSegments(75L, Collections.singletonList(
+                new SkipSegment(10000L, 18000L, "ad", "Short")
+        ));
+        assertEquals(15000L, overReduced.seekForwardPosition(5000L, 10000L, 300000L));
+        assertEquals(15000L, overReduced.seekBackPosition(25000L, 10000L, 300000L));
+    }
 }
