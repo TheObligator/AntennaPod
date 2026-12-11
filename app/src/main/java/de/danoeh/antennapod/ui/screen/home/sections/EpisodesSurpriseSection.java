@@ -140,6 +140,10 @@ public class EpisodesSurpriseSection extends HomeSection {
         if (episodes == null || listAdapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            listAdapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < episodes.size(); i++) {
             FeedMedia media = episodes.get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {

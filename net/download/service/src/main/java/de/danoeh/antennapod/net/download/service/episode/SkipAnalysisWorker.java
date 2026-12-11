@@ -58,7 +58,9 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -78,6 +80,7 @@ public class SkipAnalysisWorker extends ListenableWorker {
     public static final String STAGE_ANALYZING = "analyzing";
     private static final String WORK_DATA_MEDIA_ID = "media_id";
     private static final String WORK_DATA_PRIORITY = "priority";
+    private static final String WORK_DATA_FORCE = "force";
     private static final String WORK_NAME_PREFIX = "SkipAnalysis-";
     private static final int CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
     private static final long POLL_INTERVAL_MS = 5000L;
@@ -152,12 +155,133 @@ public class SkipAnalysisWorker extends ListenableWorker {
         return true;
     }
 
+    public static void refreshServerParserVersion(@NonNull Context context) {
+        String baseUrl = normalizeBaseUrl(UserPreferences.getAiSkipServerUrl());
+        if (baseUrl.isEmpty()) {
+            return;
+        }
+        String token = UserPreferences.getAiSkipServerToken();
+        BACKLOG_EXECUTOR.execute(() -> {
+            try {
+                OkHttpClient client = AntennapodHttpClient.getHttpClient().newBuilder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(15, TimeUnit.SECONDS)
+                        .build();
+                Request.Builder builder = new Request.Builder().url(baseUrl + "/health").get();
+                if (StringUtils.isNotBlank(token)) {
+                    builder.header("Authorization", "Bearer " + token);
+                }
+                try (Response response = client.newCall(builder.build()).execute()) {
+                    if (!response.isSuccessful() || response.body() == null) {
+                        return;
+                    }
+                    JSONObject json = new JSONObject(response.body().string());
+                    int parserVersion = json.optInt("parserVersion", 0);
+                    if (parserVersion > 0 && parserVersion != UserPreferences.getAiSkipLatestParserVersion()) {
+                        UserPreferences.setAiSkipLatestParserVersion(parserVersion);
+                        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(SkipSegmentsUpdatedEvent.ALL_MEDIA));
+                    }
+                }
+            } catch (Exception e) {
+                Log.d(TAG, "Failed to refresh skip server parser version: " + e.getMessage());
+            }
+        });
+    }
+
+    @NonNull
+    public static List<FeedMedia> findOutdatedDownloadedMedia() {
+        List<FeedMedia> outdated = new ArrayList<>();
+        Set<Long> seenIds = new HashSet<>();
+        collectOutdatedCandidates(DBReader.getQueue(), seenIds, outdated);
+        List<FeedItem> downloaded = DBReader.getEpisodes(
+                0, Integer.MAX_VALUE,
+                new FeedItemFilter(FeedItemFilter.DOWNLOADED, FeedItemFilter.INCLUDE_ALL_FEED_STATES),
+                SortOrder.DATE_NEW_OLD);
+        collectOutdatedCandidates(downloaded, seenIds, outdated);
+        return outdated;
+    }
+
+    public static int countOutdatedDownloadedMedia() {
+        return findOutdatedDownloadedMedia().size();
+    }
+
+    public static int enqueueReparseAllOutdated(@NonNull Context context) {
+        String serverUrl = UserPreferences.getAiSkipServerUrl();
+        if (StringUtils.isBlank(serverUrl)) {
+            return 0;
+        }
+        List<FeedMedia> outdated = findOutdatedDownloadedMedia();
+        if (outdated.isEmpty()) {
+            return 0;
+        }
+        List<Long> mediaIds = new ArrayList<>(outdated.size());
+        for (FeedMedia media : outdated) {
+            mediaIds.add(media.getId());
+        }
+        UserPreferences.addAiSkipPendingReparseMediaIds(mediaIds);
+        EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(SkipSegmentsUpdatedEvent.ALL_MEDIA));
+        enqueueNextUnparsedIfEnabled(context);
+        return mediaIds.size();
+    }
+
+    private static void collectOutdatedCandidates(@Nullable List<FeedItem> items,
+                                                  @NonNull Set<Long> seenIds,
+                                                  @NonNull List<FeedMedia> result) {
+        if (items == null) {
+            return;
+        }
+        for (FeedItem item : items) {
+            if (item == null) {
+                continue;
+            }
+            FeedMedia media = item.getMedia();
+            if (media == null || !seenIds.add(media.getId())) {
+                continue;
+            }
+            if (!media.isDownloaded() || media.getSkipSegmentsFileUrl() == null || !media.fileExists()) {
+                continue;
+            }
+            if (!SkipSegmentStorage.isOutdated(media)) {
+                continue;
+            }
+            if (SkipSegmentStorage.getStatus(media).isInProgress()) {
+                continue;
+            }
+            result.add(media);
+        }
+    }
+
+    private static void enqueueForcedReparse(@NonNull Context context, long mediaId) {
+        String serverUrl = UserPreferences.getAiSkipServerUrl();
+        if (StringUtils.isBlank(serverUrl)) {
+            return;
+        }
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(SkipAnalysisWorker.class)
+                .setInputData(new Data.Builder()
+                        .putLong(WORK_DATA_MEDIA_ID, mediaId)
+                        .putBoolean(WORK_DATA_FORCE, true)
+                        .build())
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(WORK_TAG)
+                .addTag(WORK_TAG_MEDIA_ID_PREFIX + mediaId)
+                .build();
+        if (SkipSegmentStorage.setActiveStatusIfAbsent(mediaId, SkipAnalysisStatus.queued(null, request.getId()))) {
+            EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+        }
+        WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NAME_PREFIX + mediaId, ExistingWorkPolicy.KEEP, request);
+    }
+
     public static void enqueueNextUnparsedIfEnabled(@NonNull Context context) {
         enqueueNextUnparsedIfEnabled(context, null);
     }
 
     public static void enqueueNextUnparsedIfEnabled(@NonNull Context context, @Nullable UUID ignoreWorkerId) {
-        if (!UserPreferences.isAiSkipEnabled()) {
+        if (!UserPreferences.isAiSkipEnabled() && UserPreferences.getAiSkipPendingReparseMediaIds().isEmpty()) {
             return;
         }
         String serverUrl = UserPreferences.getAiSkipServerUrl();
@@ -180,6 +304,14 @@ public class SkipAnalysisWorker extends ListenableWorker {
                         return;
                     }
                 }
+                FeedMedia nextReparse = findNextPendingReparseMedia();
+                if (nextReparse != null) {
+                    enqueueForcedReparse(appContext, nextReparse.getId());
+                    return;
+                }
+                if (!UserPreferences.isAiSkipEnabled()) {
+                    return;
+                }
                 FeedMedia next = findNextUnparsedDownloadedMedia();
                 if (next != null) {
                     enqueueIfEnabled(appContext, next.getId());
@@ -188,6 +320,25 @@ public class SkipAnalysisWorker extends ListenableWorker {
                 Log.w(TAG, "Failed to schedule next unparsed episode for AI skip", e);
             }
         });
+    }
+
+    @Nullable
+    private static FeedMedia findNextPendingReparseMedia() {
+        List<Long> pendingIds = UserPreferences.getAiSkipPendingReparseMediaIds();
+        for (Long mediaId : pendingIds) {
+            if (mediaId == null || mediaId <= 0L) {
+                continue;
+            }
+            FeedMedia media = DBReader.getFeedMedia(mediaId);
+            if (media == null || !media.isDownloaded() || media.getSkipSegmentsFileUrl() == null
+                    || !media.fileExists() || !SkipSegmentStorage.isOutdated(media)) {
+                UserPreferences.removeAiSkipPendingReparseMediaId(mediaId);
+                EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(mediaId));
+                continue;
+            }
+            return media;
+        }
+        return null;
     }
 
     @Nullable
@@ -333,28 +484,34 @@ public class SkipAnalysisWorker extends ListenableWorker {
     private Result doWork() {
         long mediaId = getInputData().getLong(WORK_DATA_MEDIA_ID, 0L);
         boolean priority = getInputData().getBoolean(WORK_DATA_PRIORITY, false);
-        if (!priority && !UserPreferences.isAiSkipEnabled()) {
+        boolean force = getInputData().getBoolean(WORK_DATA_FORCE, false);
+        if (!priority && !force && !UserPreferences.isAiSkipEnabled()) {
             clearActiveAndNotify(mediaId);
             return Result.success();
         }
         String baseUrl = normalizeBaseUrl(UserPreferences.getAiSkipServerUrl());
         if (baseUrl.isEmpty()) {
+            UserPreferences.clearAiSkipPendingReparseMediaIds();
             clearActiveAndNotify(mediaId);
             return Result.success();
         }
         FeedMedia media = DBReader.getFeedMedia(mediaId);
         if (media == null || !media.isDownloaded() || media.getLocalFileUrl() == null) {
-            clearActiveAndNotify(mediaId);
+            finishSkippedWork(mediaId, force);
             return Result.success();
         }
         File audioFile = new File(media.getLocalFileUrl());
         if (!audioFile.exists()) {
-            clearActiveAndNotify(mediaId);
+            finishSkippedWork(mediaId, force);
             return Result.success();
         }
         File skipFile = SkipSegmentStorage.getSkipFile(media);
-        if (skipFile == null || (!priority && skipFile.exists())) {
-            clearActiveAndNotify(mediaId);
+        if (skipFile == null || (!priority && !force && skipFile.exists())) {
+            finishSkippedWork(mediaId, force);
+            return Result.success();
+        }
+        if (!priority && force && skipFile.exists() && !SkipSegmentStorage.isOutdated(media)) {
+            finishSkippedWork(mediaId, true);
             return Result.success();
         }
 
@@ -370,7 +527,7 @@ public class SkipAnalysisWorker extends ListenableWorker {
 
         ACTIVE_WORKERS.incrementAndGet();
         try {
-            boolean forceReparse = priority && skipFile.exists();
+            boolean forceReparse = (priority || force) && skipFile.exists();
             String jobId = null;
             SkipSegmentStorage.PendingJob pending = forceReparse ? null : SkipSegmentStorage.readPendingJob(media);
             if (pending != null
@@ -406,16 +563,21 @@ public class SkipAnalysisWorker extends ListenableWorker {
         } catch (AuthException e) {
             Log.e(TAG, "Authentication failed for skip server: " + e.getMessage());
             SkipSegmentStorage.clearPendingJob(media);
+            UserPreferences.clearAiSkipPendingReparseMediaIds();
             recordFailure(media, "Authentication failed (" + e.getMessage() + ")", false);
+            EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(SkipSegmentsUpdatedEvent.ALL_MEDIA));
             return Result.failure();
         } catch (FatalServerException | JobNotFoundException e) {
             Log.e(TAG, "Skip server job failed: " + e.getMessage());
             SkipSegmentStorage.clearPendingJob(media);
+            UserPreferences.removeAiSkipPendingReparseMediaId(media.getId());
             recordFailure(media, e.getMessage(), false);
+            enqueueNextUnparsedIfEnabled(getApplicationContext(), getId());
             return Result.failure();
         } catch (PollTimeoutException e) {
             Log.w(TAG, "Timed out waiting for skip server on episode " + mediaId);
             SkipSegmentStorage.clearPendingJob(media);
+            UserPreferences.removeAiSkipPendingReparseMediaId(media.getId());
             recordFailure(media, e.getMessage(), true);
             enqueueNextUnparsedIfEnabled(getApplicationContext(), getId());
             return Result.failure();
@@ -425,13 +587,14 @@ public class SkipAnalysisWorker extends ListenableWorker {
                 return Result.retry();
             }
             Log.w(TAG, "Transient error analyzing episode " + mediaId, e);
-            boolean isTimeout = e instanceof SocketTimeoutException;
             String reason = formatErrorReason(e);
             if (getRunAttemptCount() < MAX_RETRY_ATTEMPTS) {
                 updateActiveStage(mediaId, SkipAnalysisStatus.queued(reason, getId()), STAGE_QUEUED, reason);
                 return Result.retry();
             }
             SkipSegmentStorage.clearPendingJob(media);
+            UserPreferences.removeAiSkipPendingReparseMediaId(media.getId());
+            boolean isTimeout = e instanceof SocketTimeoutException;
             recordFailure(media, reason, isTimeout);
             enqueueNextUnparsedIfEnabled(getApplicationContext(), getId());
             return Result.failure();
@@ -447,11 +610,20 @@ public class SkipAnalysisWorker extends ListenableWorker {
         }
     }
 
+    private void finishSkippedWork(long mediaId, boolean continueQueue) {
+        UserPreferences.removeAiSkipPendingReparseMediaId(mediaId);
+        clearActiveAndNotify(mediaId);
+        if (continueQueue) {
+            enqueueNextUnparsedIfEnabled(getApplicationContext(), getId());
+        }
+    }
+
     private void completeSuccess(@NonNull FeedMedia media, @NonNull File skipFile, @NonNull JSONObject jobResult)
             throws IOException, JSONException {
         persistResult(media, skipFile, jobResult);
         SkipSegmentStorage.clearPendingJob(media);
         SkipSegmentStorage.clearFailure(media);
+        UserPreferences.removeAiSkipPendingReparseMediaId(media.getId());
         SkipSegmentStorage.clearActiveStatus(media.getId(), getId());
         EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(media.getId()));
         if (media.getItem() != null) {
@@ -630,7 +802,12 @@ public class SkipAnalysisWorker extends ListenableWorker {
         JSONArray skipsArray = jobResult.optJSONArray("skips");
         List<SkipSegment> segments = SkipSegmentStorage.parseJson(
                 skipsArray != null ? skipsArray.toString() : "[]");
-        SkipSegmentStorage.writeFile(skipFile, segments);
+        int parserVersion = jobResult.optInt("parserVersion", SkipSegmentStorage.UNVERSIONED_PARSER_VERSION);
+        if (parserVersion > UserPreferences.getAiSkipLatestParserVersion()) {
+            UserPreferences.setAiSkipLatestParserVersion(parserVersion);
+            EventBus.getDefault().post(new SkipSegmentsUpdatedEvent(SkipSegmentsUpdatedEvent.ALL_MEDIA));
+        }
+        SkipSegmentStorage.writeFile(skipFile, segments, parserVersion);
 
         if (UserPreferences.isAiSkipSaveTranscript() && media.getTranscriptFileUrl() != null) {
             File transcriptFile = new File(media.getTranscriptFileUrl());

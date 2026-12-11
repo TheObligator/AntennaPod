@@ -164,7 +164,7 @@ public class AudioPlayerFragment extends Fragment implements
         ivSkipStatus = root.findViewById(R.id.ivSkipStatus);
         txtvSkipStatus = root.findViewById(R.id.txtvSkipStatus);
         defaultSkipStatusColor = txtvSkipStatus.getTextColors();
-        skipStatusLayout.setOnClickListener(v -> showSkipFailureDialogIfNeeded());
+        skipStatusLayout.setOnClickListener(v -> showSkipStatusDialogIfNeeded());
 
         setupLengthTextView();
         setupControlButtons();
@@ -243,14 +243,24 @@ public class AudioPlayerFragment extends Fragment implements
         } else if (currentSkipStatus.isParsed()) {
             progressSkipStatus.setVisibility(View.GONE);
             ivSkipStatus.setVisibility(View.VISIBLE);
-            ivSkipStatus.setImageResource(R.drawable.ic_check);
-            ImageViewCompat.setImageTintList(ivSkipStatus,
-                    ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
-            txtvSkipStatus.setTextColor(defaultSkipStatusColor);
             int count = currentSkipSegments.size();
-            txtvSkipStatus.setText(getResources().getQuantityString(
-                    R.plurals.ai_skip_ads_skipped_count, count, count));
-            skipStatusLayout.setClickable(false);
+            String countText = getResources().getQuantityString(
+                    R.plurals.ai_skip_ads_skipped_count, count, count);
+            if (currentSkipStatus.isOutdated()) {
+                ivSkipStatus.setImageResource(R.drawable.ic_refresh);
+                int outdatedColor = ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_yellow);
+                ImageViewCompat.setImageTintList(ivSkipStatus, ColorStateList.valueOf(outdatedColor));
+                txtvSkipStatus.setTextColor(outdatedColor);
+                txtvSkipStatus.setText(getString(R.string.ai_skip_ads_skipped_count_outdated, countText));
+                skipStatusLayout.setClickable(true);
+            } else {
+                ivSkipStatus.setImageResource(R.drawable.ic_check);
+                ImageViewCompat.setImageTintList(ivSkipStatus,
+                        ColorStateList.valueOf(ThemeUtils.getColorFromAttr(requireContext(), R.attr.icon_green)));
+                txtvSkipStatus.setTextColor(defaultSkipStatusColor);
+                txtvSkipStatus.setText(countText);
+                skipStatusLayout.setClickable(false);
+            }
             skipStatusLayout.setVisibility(View.VISIBLE);
         } else {
             skipStatusLayout.setClickable(false);
@@ -258,30 +268,53 @@ public class AudioPlayerFragment extends Fragment implements
         }
     }
 
-    private void showSkipFailureDialogIfNeeded() {
-        if (currentMedia == null || !currentSkipStatus.isFailed() || getContext() == null) {
+    private void showSkipStatusDialogIfNeeded() {
+        if (currentMedia == null || getContext() == null) {
             return;
         }
-        String detail = StringUtils.isNotBlank(currentSkipStatus.getMessage())
-                ? currentSkipStatus.getMessage()
-                : getString(R.string.ai_skip_status_unknown_error);
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(currentSkipStatus.isTimedOut()
-                        ? R.string.ai_skip_status_timed_out_title
-                        : R.string.ai_skip_status_failed_title)
-                .setMessage(detail)
-                .setNegativeButton(R.string.close_label, null);
-        if (currentMedia.isDownloaded()
-                && currentMedia.getSkipSegmentsFileUrl() != null
-                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
-            final long mediaId = currentMedia.getId();
-            builder.setPositiveButton(R.string.ai_skip_retry_parse_label, (d, which) -> {
-                if (SkipAnalysisWorker.enqueuePriority(requireContext(), mediaId)) {
-                    EventBus.getDefault().post(new MessageEvent(getString(R.string.ai_skip_parse_now_queued)));
-                }
-            });
+        if (currentSkipStatus.isFailed()) {
+            String detail = StringUtils.isNotBlank(currentSkipStatus.getMessage())
+                    ? currentSkipStatus.getMessage()
+                    : getString(R.string.ai_skip_status_unknown_error);
+            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(currentSkipStatus.isTimedOut()
+                            ? R.string.ai_skip_status_timed_out_title
+                            : R.string.ai_skip_status_failed_title)
+                    .setMessage(detail)
+                    .setNegativeButton(R.string.close_label, null);
+            if (currentMedia.isDownloaded()
+                    && currentMedia.getSkipSegmentsFileUrl() != null
+                    && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
+                final long mediaId = currentMedia.getId();
+                builder.setPositiveButton(R.string.ai_skip_retry_parse_label, (d, which) -> {
+                    if (SkipAnalysisWorker.enqueuePriority(requireContext(), mediaId)) {
+                        EventBus.getDefault().post(new MessageEvent(getString(R.string.ai_skip_parse_now_queued)));
+                    }
+                });
+            }
+            builder.show();
+        } else if (currentSkipStatus.isOutdated()) {
+            int parsedVersion = currentSkipStatus.getParserVersion();
+            int latestVersion = SkipSegmentStorage.getLatestParserVersion();
+            String message = parsedVersion > 0
+                    ? getString(R.string.ai_skip_status_outdated_message_version, parsedVersion, latestVersion)
+                    : getString(R.string.ai_skip_status_outdated_message_legacy, latestVersion);
+            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.ai_skip_status_outdated_title)
+                    .setMessage(message)
+                    .setNegativeButton(R.string.close_label, null);
+            if (currentMedia.isDownloaded()
+                    && currentMedia.getSkipSegmentsFileUrl() != null
+                    && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())) {
+                final long mediaId = currentMedia.getId();
+                builder.setPositiveButton(R.string.ai_skip_reparse_now_label, (d, which) -> {
+                    if (SkipAnalysisWorker.enqueuePriority(requireContext(), mediaId)) {
+                        EventBus.getDefault().post(new MessageEvent(getString(R.string.ai_skip_parse_now_queued)));
+                    }
+                });
+            }
+            builder.show();
         }
-        builder.show();
     }
 
     private void setupControlButtons() {
@@ -397,7 +430,7 @@ public class AudioPlayerFragment extends Fragment implements
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
-        if (currentMedia != null && currentMedia.getId() == event.mediaId) {
+        if (currentMedia != null && event.affectsMedia(currentMedia.getId())) {
             loadMediaInfo(false);
         }
     }

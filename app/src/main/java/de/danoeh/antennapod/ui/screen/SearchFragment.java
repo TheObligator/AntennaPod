@@ -360,6 +360,10 @@ public class SearchFragment extends Fragment implements EpisodeItemListAdapter.O
         if (results == null || adapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            adapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < results.size(); i++) {
             FeedMedia media = results.get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {

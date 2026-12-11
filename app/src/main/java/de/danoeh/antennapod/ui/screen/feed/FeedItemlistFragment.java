@@ -431,6 +431,10 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
         if (feed == null || feed.getItems() == null || adapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            adapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < feed.getItems().size(); i++) {
             FeedMedia media = feed.getItems().get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {

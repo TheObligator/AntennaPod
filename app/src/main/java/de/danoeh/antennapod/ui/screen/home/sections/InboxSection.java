@@ -117,6 +117,10 @@ public class InboxSection extends HomeSection {
         if (items == null || adapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            adapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < items.size(); i++) {
             FeedMedia media = items.get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {

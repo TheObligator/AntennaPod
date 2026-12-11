@@ -1080,6 +1080,7 @@
     <string name="ai_skip_server_test_label">Test</string>
     <string name="ai_skip_server_testing">Testing connection…</string>
     <string name="ai_skip_server_test_ok">Connected (%1$s / %2$s)</string>
+    <string name="ai_skip_server_test_ok_version">Connected (%1$s / %2$s · v%3$d)</string>
     <string name="ai_skip_server_test_failed">Connection failed: %1$s</string>
     <string name="ai_skip_server_url_empty">Enter a server URL first</string>
     <string name="ai_skip_skipped_snackbar">Skipped %1$s (%2$ds)</string>
@@ -1109,6 +1110,28 @@
     <string name="ai_skip_status_failed_title">Ad parsing failed</string>
     <string name="ai_skip_status_timed_out_title">Ad parsing timed out</string>
     <string name="ai_skip_status_unknown_error">Unknown error</string>
+    <string name="ai_skip_ads_count_outdated">%1$s (old)</string>
+    <string name="ai_skip_ads_skipped_count_outdated">%1$s (older version)</string>
+    <string name="ai_skip_status_outdated_title">Older ad parse version</string>
+    <string name="ai_skip_status_outdated_message_version">Parsed with ad detector v%1$d (latest is v%2$d). Re-parse to use the newest ad detection.</string>
+    <string name="ai_skip_status_outdated_message_legacy">Parsed with an older ad detector version (latest is v%1$d). Re-parse to use the newest ad detection.</string>
+    <string name="pref_ai_skip_reparse_old_title">Re-parse old episodes</string>
+    <string name="ai_skip_reparse_old_menu_label">Re-parse old ads</string>
+    <plurals name="ai_skip_reparse_old_summary">
+        <item quantity="one">%1$d episode parsed with an older version (latest: v%2$d)</item>
+        <item quantity="other">%1$d episodes parsed with an older version (latest: v%2$d)</item>
+    </plurals>
+    <string name="ai_skip_reparse_old_up_to_date">All parsed episodes are up to date (v%1$d)</string>
+    <plurals name="ai_skip_reparse_old_confirm">
+        <item quantity="one">Re-parse %d episode parsed with an older ad detector version?</item>
+        <item quantity="other">Re-parse %d episodes parsed with an older ad detector version?</item>
+    </plurals>
+    <string name="ai_skip_reparse_old_action">Re-parse</string>
+    <plurals name="ai_skip_reparse_old_queued">
+        <item quantity="one">Queued %d episode for ad re-parsing</item>
+        <item quantity="other">Queued %d episodes for ad re-parsing</item>
+    </plurals>
+    <string name="ai_skip_reparse_old_none">All parsed episodes are already up to date</string>
     <string name="pref_ai_skip_adjustment_title">Ad skip timing</string>
     <string name="pref_ai_skip_adjustment_summary">Start: %1$s ms · End: %2$s ms · Chain gap: %3$d ms</string>
     <string name="ai_skip_adjustment_description">Extend (positive) or reduce (negative) detected ad skips in milliseconds.</string>

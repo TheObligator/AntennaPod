@@ -8,7 +8,11 @@ import androidx.annotation.NonNull;
 import androidx.collection.ArrayMap;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import de.danoeh.antennapod.R;
+import de.danoeh.antennapod.event.MessageEvent;
+import de.danoeh.antennapod.event.SkipSegmentsUpdatedEvent;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.net.download.service.episode.SkipAnalysisWorker;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
 import de.danoeh.antennapod.ui.preferences.screen.AnimatedPreferenceFragment;
@@ -16,6 +20,14 @@ import de.danoeh.antennapod.ui.preferences.screen.SkipAdjustmentDialog;
 import de.danoeh.antennapod.ui.preferences.screen.SkipServerDialog;
 import de.danoeh.antennapod.ui.screen.feed.preferences.SkipPreferenceDialog;
 import de.danoeh.antennapod.ui.screen.playback.VariableSpeedDialog;
+import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
+import io.reactivex.rxjava3.core.Single;
+import io.reactivex.rxjava3.disposables.Disposable;
+import io.reactivex.rxjava3.schedulers.Schedulers;
+import org.apache.commons.lang3.StringUtils;
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.Map;
 
@@ -25,6 +37,9 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
     private static final String PREF_PLAYBACK_FAST_FORWARD_DELTA_LAUNCHER = "prefPlaybackFastForwardDeltaLauncher";
     private static final String PREF_AI_SKIP_SERVER_LAUNCHER = "prefAiSkipServerLauncher";
     private static final String PREF_AI_SKIP_ADJUSTMENT_LAUNCHER = "prefAiSkipAdjustmentLauncher";
+    private static final String PREF_AI_SKIP_REPARSE_OLD = "prefAiSkipReparseOld";
+    private Disposable outdatedCountDisposable;
+    private Disposable reparseOldDisposable;
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -38,6 +53,28 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
     public void onStart() {
         super.onStart();
         ((PreferenceActivity) getActivity()).getSupportActionBar().setTitle(R.string.playback_pref);
+        EventBus.getDefault().register(this);
+        SkipAnalysisWorker.refreshServerParserVersion(requireContext());
+        updateAiSkipReparseOldSummary();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        EventBus.getDefault().unregister(this);
+        if (outdatedCountDisposable != null) {
+            outdatedCountDisposable.dispose();
+            outdatedCountDisposable = null;
+        }
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+            reparseOldDisposable = null;
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
+        updateAiSkipReparseOldSummary();
     }
 
     private void setupPlaybackScreen() {
@@ -81,7 +118,9 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
             serverPref.setOnPreferenceClickListener(preference -> {
                 new SkipServerDialog(requireContext(), () -> {
                     updateAiSkipServerSummary(serverPref);
+                    SkipAnalysisWorker.refreshServerParserVersion(requireContext());
                     SkipAnalysisWorker.enqueueNextUnparsedIfEnabled(requireContext());
+                    updateAiSkipReparseOldSummary();
                 }).show();
                 return true;
             });
@@ -95,6 +134,98 @@ public class PlaybackPreferencesFragment extends AnimatedPreferenceFragment {
                 return true;
             });
         }
+        Preference reparseOldPref = findPreference(PREF_AI_SKIP_REPARSE_OLD);
+        if (reparseOldPref != null) {
+            reparseOldPref.setOnPreferenceClickListener(preference -> {
+                confirmAndReparseOldEpisodes();
+                return true;
+            });
+        }
+    }
+
+    private void updateAiSkipReparseOldSummary() {
+        Preference reparseOldPref = findPreference(PREF_AI_SKIP_REPARSE_OLD);
+        if (reparseOldPref == null || !isAdded()) {
+            return;
+        }
+        if (StringUtils.isBlank(UserPreferences.getAiSkipServerUrl())) {
+            reparseOldPref.setEnabled(false);
+            reparseOldPref.setSummary(R.string.pref_ai_skip_server_sum_not_configured);
+            return;
+        }
+        reparseOldPref.setEnabled(true);
+        if (outdatedCountDisposable != null) {
+            outdatedCountDisposable.dispose();
+        }
+        outdatedCountDisposable = Single.fromCallable(SkipAnalysisWorker::countOutdatedDownloadedMedia)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(count -> {
+                    if (!isAdded()) {
+                        return;
+                    }
+                    int latestVersion = SkipSegmentStorage.getLatestParserVersion();
+                    if (count > 0) {
+                        reparseOldPref.setSummary(getResources().getQuantityString(
+                                R.plurals.ai_skip_reparse_old_summary, count, count, latestVersion));
+                    } else {
+                        reparseOldPref.setSummary(
+                                getString(R.string.ai_skip_reparse_old_up_to_date, latestVersion));
+                    }
+                }, error -> { });
+    }
+
+    private void confirmAndReparseOldEpisodes() {
+        if (StringUtils.isBlank(UserPreferences.getAiSkipServerUrl())) {
+            return;
+        }
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+        }
+        reparseOldDisposable = Single.fromCallable(SkipAnalysisWorker::countOutdatedDownloadedMedia)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(count -> {
+                    if (!isAdded()) {
+                        return;
+                    }
+                    if (count <= 0) {
+                        EventBus.getDefault().post(
+                                new MessageEvent(getString(R.string.ai_skip_reparse_old_none)));
+                        updateAiSkipReparseOldSummary();
+                        return;
+                    }
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.pref_ai_skip_reparse_old_title)
+                            .setMessage(getResources().getQuantityString(
+                                    R.plurals.ai_skip_reparse_old_confirm, count, count))
+                            .setNegativeButton(R.string.cancel_label, null)
+                            .setPositiveButton(R.string.ai_skip_reparse_old_action, (d, which) -> enqueueOldReparse())
+                            .show();
+                }, error -> { });
+    }
+
+    private void enqueueOldReparse() {
+        if (reparseOldDisposable != null) {
+            reparseOldDisposable.dispose();
+        }
+        reparseOldDisposable = Single.fromCallable(
+                () -> SkipAnalysisWorker.enqueueReparseAllOutdated(requireContext().getApplicationContext()))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(queued -> {
+                    if (!isAdded()) {
+                        return;
+                    }
+                    if (queued > 0) {
+                        EventBus.getDefault().post(new MessageEvent(getResources().getQuantityString(
+                                R.plurals.ai_skip_reparse_old_queued, queued, queued)));
+                    } else {
+                        EventBus.getDefault().post(
+                                new MessageEvent(getString(R.string.ai_skip_reparse_old_none)));
+                    }
+                    updateAiSkipReparseOldSummary();
+                }, error -> { });
     }
 
     private void updateAiSkipServerSummary(Preference serverPref) {

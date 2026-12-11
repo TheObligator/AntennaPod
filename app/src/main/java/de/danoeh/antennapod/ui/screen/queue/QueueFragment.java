@@ -216,6 +216,10 @@ public class QueueFragment extends Fragment implements MaterialToolbar.OnMenuIte
         if (queue == null || recyclerAdapter == null) {
             return;
         }
+        if (event.isAllMedia()) {
+            recyclerAdapter.notifyDataSetChanged();
+            return;
+        }
         for (int i = 0; i < queue.size(); i++) {
             FeedMedia media = queue.get(i).getMedia();
             if (media != null && media.getId() == event.mediaId) {
