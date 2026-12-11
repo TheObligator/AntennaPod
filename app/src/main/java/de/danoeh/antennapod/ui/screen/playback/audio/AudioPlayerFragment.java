@@ -33,6 +33,7 @@ import de.danoeh.antennapod.model.feed.FeedPreferences;
 import de.danoeh.antennapod.playback.service.PlaybackController;
 import de.danoeh.antennapod.playback.service.PlaybackService;
 import de.danoeh.antennapod.playback.service.PlaybackServiceStarter;
+import de.danoeh.antennapod.playback.service.internal.AiSkipController;
 import de.danoeh.antennapod.playback.service.internal.MediaLibrarySessionCallback;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.database.DBWriter;
@@ -324,12 +325,14 @@ public class AudioPlayerFragment extends Fragment implements
         butRev.setOnClickListener(v -> {
             if (BuildConfig.USE_MEDIA3_PLAYBACK_SERVICE) {
                 final FeedMedia media = currentMedia;
+                final List<SkipSegment> skipSegments = currentSkipSegments;
                 PlaybackController.bindToMedia3Service(getContext(), controller -> {
                     if (controller.getCurrentMediaItem() != null) {
                         controller.seekBack();
                     } else if (media != null) {
-                        seekWithoutPlaybackService(media,
-                                Math.max(0, media.getPosition() - UserPreferences.getRewindSecs() * 1000));
+                        long target = AiSkipController.calculateSeekTarget(skipSegments,
+                                media.getPosition(), -UserPreferences.getRewindSecs() * 1000L, media.getDuration());
+                        seekWithoutPlaybackService(media, (int) Math.max(0L, target));
                     }
                 });
             } else {
@@ -361,12 +364,14 @@ public class AudioPlayerFragment extends Fragment implements
         butFF.setOnClickListener(v -> {
             if (BuildConfig.USE_MEDIA3_PLAYBACK_SERVICE) {
                 final FeedMedia media = currentMedia;
+                final List<SkipSegment> skipSegments = currentSkipSegments;
                 PlaybackController.bindToMedia3Service(getContext(), controller -> {
                     if (controller.getCurrentMediaItem() != null) {
                         controller.seekForward();
                     } else if (media != null) {
-                        seekWithoutPlaybackService(media, Math.min(media.getDuration(),
-                                media.getPosition() + UserPreferences.getFastForwardSecs() * 1000));
+                        long target = AiSkipController.calculateSeekTarget(skipSegments,
+                                media.getPosition(), UserPreferences.getFastForwardSecs() * 1000L, media.getDuration());
+                        seekWithoutPlaybackService(media, (int) Math.min(media.getDuration(), target));
                     }
                 });
             } else {

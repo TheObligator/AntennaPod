@@ -184,13 +184,16 @@ public class Media3PlaybackService extends MediaLibraryService {
 
             @Override
             public void seekBack() {
-                seekTo(Math.max(0, getCurrentPosition() - UserPreferences.getRewindSecs() * 1000L));
+                long target = aiSkipController.seekBackPosition(
+                        getCurrentPosition(), UserPreferences.getRewindSecs() * 1000L, getEffectiveDuration());
+                seekTo(target);
             }
 
             @Override
             public void seekForward() {
                 long duration = getDuration();
-                long target = getCurrentPosition() + UserPreferences.getFastForwardSecs() * 1000L;
+                long target = aiSkipController.seekForwardPosition(
+                        getCurrentPosition(), UserPreferences.getFastForwardSecs() * 1000L, getEffectiveDuration());
 
                 if (duration > 0 && target >= duration) {
                     handlePlaybackEnded();
@@ -198,6 +201,14 @@ public class Media3PlaybackService extends MediaLibraryService {
                 }
 
                 seekTo(target);
+            }
+
+            private long getEffectiveDuration() {
+                long duration = getDuration();
+                if (duration > 0) {
+                    return duration;
+                }
+                return currentPlayable != null ? currentPlayable.getDuration() : 0L;
             }
 
             @Override
