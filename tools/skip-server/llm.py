@@ -39,6 +39,7 @@ MAX_TRAILING_GAP_MS = 6000
 RESUME_LEAD_IN_MS = 250
 MAX_EPISODE_TAIL_MS = 15000
 MAX_CREDITS_TAIL_MS = 30000
+MAX_RSS_TRANSCRIPT_CHARS = 120000
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,15 @@ def build_user_prompt(
         parts.append(f"ShowNotes:\n{trimmed_desc}")
     parts.append("WhisperTranscript (source-of-truth timestamps):\n" + segments_to_prompt_text(whisper_segments))
     if rss_transcript and rss_transcript.strip():
-        parts.append("RssTranscript (reference from feed; may omit dynamic ads):\n" + rss_transcript.strip()[:40000])
+        trimmed_rss = rss_transcript.strip()
+        if len(trimmed_rss) > MAX_RSS_TRANSCRIPT_CHARS:
+            parts.append(
+                "RssTranscript (reference from feed; truncated to the start of the episode — "
+                "do not treat audio after the truncation point as absent from the feed):\n"
+                + trimmed_rss[:MAX_RSS_TRANSCRIPT_CHARS]
+            )
+        else:
+            parts.append("RssTranscript (reference from feed; may omit dynamic ads):\n" + trimmed_rss)
     return "\n\n".join(parts)
 
 
