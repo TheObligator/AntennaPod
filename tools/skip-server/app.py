@@ -15,7 +15,7 @@ from starlette.requests import ClientDisconnect
 
 from config import Settings, load_settings
 from llm import SkipSegment, detect_skips
-from transcriber import Segment, segments_to_vtt, transcribe_in_subprocess
+from transcriber import Segment, _format_prompt_timestamp, segments_to_vtt, transcribe_in_subprocess
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("skip-server")
@@ -133,7 +133,16 @@ class SkipServerState:
                     job.parser_version = self.settings.parser_version
                     job.status = "done"
                     job.updated_at = time.time()
-                logger.info("Finished job %s: found %d skip segments", job.job_id, len(skips))
+                logger.info("Finished job %s (%s): found %d skip segments", job.job_id, job.episode_title, len(skips))
+                for idx, skip in enumerate(skips, start=1):
+                    logger.info(
+                        "  [%d] %s-%s (%s): %s",
+                        idx,
+                        _format_prompt_timestamp(skip.start_ms),
+                        _format_prompt_timestamp(skip.end_ms),
+                        skip.label,
+                        skip.summary,
+                    )
             except Exception as exc:
                 self._remove_audio(job.audio_path)
                 logger.exception("Job %s failed", job.job_id)

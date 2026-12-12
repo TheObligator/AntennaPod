@@ -1133,6 +1133,11 @@
         <item quantity="other">Queued %d episodes for ad re-parsing</item>
     </plurals>
     <string name="ai_skip_reparse_old_none">All parsed episodes are already up to date</string>
+    <string name="downloads_tab_all">All</string>
+    <string name="downloads_tab_ad_parsing">Ad parsing</string>
+    <string name="downloads_tab_ad_parsing_count">Ad parsing (%1$d)</string>
+    <string name="no_ad_parsing_head_label">No episodes in ad parse queue</string>
+    <string name="no_ad_parsing_label">Episodes currently parsing or queued for ad parsing will appear here.</string>
     <string name="pref_ai_skip_adjustment_title">Ad skip timing</string>
     <string name="pref_ai_skip_adjustment_summary">Start: %1$s ms · End: %2$s ms · Chain gap: %3$d ms</string>
     <string name="ai_skip_adjustment_description">Extend (positive) or reduce (negative) detected ad skips in milliseconds.</string>
