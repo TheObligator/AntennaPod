@@ -11,12 +11,14 @@ import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.util.Pair;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.tabs.TabLayout;
 import de.danoeh.antennapod.R;
 import de.danoeh.antennapod.activity.MainActivity;
 import de.danoeh.antennapod.event.FeedUpdateRunningEvent;
@@ -42,6 +44,8 @@ import de.danoeh.antennapod.ui.episodeslist.FeedItemMenuHandler;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedItemFilter;
 import de.danoeh.antennapod.model.feed.FeedMedia;
+import de.danoeh.antennapod.model.feed.SkipAnalysisStatus;
+import de.danoeh.antennapod.model.feed.SkipSegmentStorage;
 import de.danoeh.antennapod.model.feed.SortOrder;
 import de.danoeh.antennapod.net.download.serviceinterface.DownloadServiceInterface;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
@@ -74,9 +78,15 @@ public class CompletedDownloadsFragment extends Fragment
     public static final String TAG = "DownloadsFragment";
     public static final String ARG_SHOW_LOGS = "show_logs";
     private static final String KEY_UP_ARROW = "up_arrow";
+    private static final String KEY_SHOWING_AD_PARSING = "showing_ad_parsing";
+    private static final int TAB_ALL = 0;
+    private static final int TAB_AD_PARSING = 1;
 
     private Set<String> runningDownloads = new HashSet<>();
     private List<FeedItem> items = new ArrayList<>();
+    private List<FeedItem> allItems = new ArrayList<>();
+    private List<FeedItem> adParsingItems = new ArrayList<>();
+    private boolean showingAdParsingTab = false;
     private CompletedDownloadsListAdapter adapter;
     private EpisodeItemListRecyclerView recyclerView;
     private Disposable disposable;
@@ -87,12 +97,13 @@ public class CompletedDownloadsFragment extends Fragment
     private SwipeActions swipeActions;
     private ProgressBar progressBar;
     private MaterialToolbar toolbar;
+    private TabLayout downloadsTabs;
     private SwipeRefreshLayout swipeRefreshLayout;
 
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
-        View root = inflater.inflate(R.layout.simple_list_fragment, container, false);
+        View root = inflater.inflate(R.layout.downloads_fragment, container, false);
         toolbar = root.findViewById(R.id.toolbar);
         toolbar.setTitle(R.string.downloads_label);
         toolbar.inflateMenu(R.menu.downloads_completed);
@@ -105,8 +116,40 @@ public class CompletedDownloadsFragment extends Fragment
         displayUpArrow = getParentFragmentManager().getBackStackEntryCount() != 0;
         if (savedInstanceState != null) {
             displayUpArrow = savedInstanceState.getBoolean(KEY_UP_ARROW);
+            showingAdParsingTab = savedInstanceState.getBoolean(KEY_SHOWING_AD_PARSING, false);
         }
         ((MainActivity) getActivity()).setupToolbarToggle(toolbar, displayUpArrow);
+
+        downloadsTabs = root.findViewById(R.id.downloadsTabs);
+        downloadsTabs.addTab(downloadsTabs.newTab().setText(R.string.downloads_tab_all));
+        downloadsTabs.addTab(downloadsTabs.newTab().setText(R.string.downloads_tab_ad_parsing));
+        TabLayout.Tab initialTab = downloadsTabs.getTabAt(showingAdParsingTab ? TAB_AD_PARSING : TAB_ALL);
+        if (initialTab != null) {
+            initialTab.select();
+        }
+        downloadsTabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
+            @Override
+            public void onTabSelected(TabLayout.Tab tab) {
+                boolean nextAdParsing = tab.getPosition() == TAB_AD_PARSING;
+                if (showingAdParsingTab != nextAdParsing) {
+                    showingAdParsingTab = nextAdParsing;
+                    if (adapter != null && adapter.inActionMode()) {
+                        adapter.endSelectMode();
+                    }
+                    updateEmptyViewText();
+                    updateDisplayedItems();
+                }
+            }
+
+            @Override
+            public void onTabUnselected(TabLayout.Tab tab) {
+            }
+
+            @Override
+            public void onTabReselected(TabLayout.Tab tab) {
+                recyclerView.smoothScrollToPosition(0);
+            }
+        });
 
         swipeRefreshLayout = root.findViewById(R.id.swipeRefresh);
         swipeRefreshLayout.setDistanceToTriggerSync(getResources().getInteger(R.integer.swipe_refresh_distance));
@@ -147,6 +190,7 @@ public class CompletedDownloadsFragment extends Fragment
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         outState.putBoolean(KEY_UP_ARROW, displayUpArrow);
+        outState.putBoolean(KEY_SHOWING_AD_PARSING, showingAdParsingTab);
         super.onSaveInstanceState(outState);
     }
 
@@ -260,15 +304,56 @@ public class CompletedDownloadsFragment extends Fragment
     private void addEmptyView() {
         emptyView = new EmptyViewHandler(getActivity());
         emptyView.setIcon(R.drawable.ic_download);
-        emptyView.setTitle(R.string.no_comp_downloads_head_label);
-        emptyView.setMessage(R.string.no_comp_downloads_label);
+        updateEmptyViewText();
         emptyView.attachToRecyclerView(recyclerView);
+    }
+
+    private void updateEmptyViewText() {
+        if (emptyView == null) {
+            return;
+        }
+        if (showingAdParsingTab) {
+            emptyView.setTitle(R.string.no_ad_parsing_head_label);
+            emptyView.setMessage(R.string.no_ad_parsing_label);
+        } else {
+            emptyView.setTitle(R.string.no_comp_downloads_head_label);
+            emptyView.setMessage(R.string.no_comp_downloads_label);
+        }
+    }
+
+    private void updateTabs() {
+        if (downloadsTabs == null || !isAdded()) {
+            return;
+        }
+        boolean showTabs = StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl())
+                || !adParsingItems.isEmpty();
+        downloadsTabs.setVisibility(showTabs ? View.VISIBLE : View.GONE);
+        if (!showTabs && showingAdParsingTab) {
+            showingAdParsingTab = false;
+            TabLayout.Tab allTab = downloadsTabs.getTabAt(TAB_ALL);
+            if (allTab != null) {
+                allTab.select();
+            }
+            updateEmptyViewText();
+        }
+        TabLayout.Tab adParsingTab = downloadsTabs.getTabAt(TAB_AD_PARSING);
+        if (adParsingTab != null) {
+            adParsingTab.setText(adParsingItems.isEmpty()
+                    ? getString(R.string.downloads_tab_ad_parsing)
+                    : getString(R.string.downloads_tab_ad_parsing_count, adParsingItems.size()));
+        }
+    }
+
+    private void updateDisplayedItems() {
+        items = new ArrayList<>(showingAdParsingTab ? adParsingItems : allItems);
+        adapter.setDummyViews(0);
+        adapter.updateItems(items);
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onEventMainThread(FeedItemEvent event) {
         Log.d(TAG, "onEventMainThread() called with: " + "event = [" + event + "]");
-        if (event.unreadStatusChanged && event.items.isEmpty()) {
+        if (showingAdParsingTab || (event.unreadStatusChanged && event.items.isEmpty())) {
             loadItems();
             return;
         }
@@ -344,20 +429,10 @@ public class CompletedDownloadsFragment extends Fragment
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onSkipSegmentsUpdated(SkipSegmentsUpdatedEvent event) {
-        if (items == null || adapter == null) {
+        if (adapter == null) {
             return;
         }
-        if (event.isAllMedia()) {
-            adapter.notifyDataSetChanged();
-            return;
-        }
-        for (int i = 0; i < items.size(); i++) {
-            FeedMedia media = items.get(i).getMedia();
-            if (media != null && media.getId() == event.mediaId) {
-                adapter.notifyItemChangedCompat(i);
-                return;
-            }
-        }
+        loadItems();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -392,15 +467,18 @@ public class CompletedDownloadsFragment extends Fragment
         if (disposable != null) {
             disposable.dispose();
         }
-        emptyView.hide();
+        if (items.isEmpty()) {
+            emptyView.hide();
+        }
         disposable = Observable.fromCallable(() -> {
             SortOrder sortOrder = UserPreferences.getDownloadsSortedOrder();
             List<FeedItem> downloadedItems = DBReader.getEpisodes(0, Integer.MAX_VALUE,
                     new FeedItemFilter(FeedItemFilter.DOWNLOADED, FeedItemFilter.INCLUDE_ALL_FEED_STATES), sortOrder);
+            List<FeedItem> parsingItems = SkipAnalysisWorker.findAdParsingQueueItems();
 
             List<String> mediaUrls = new ArrayList<>();
             if (runningDownloads == null) {
-                return downloadedItems;
+                return new Pair<>(downloadedItems, parsingItems);
             }
             for (String url : runningDownloads) {
                 if (EpisodeDownloadEvent.indexOfItemWithDownloadUrl(downloadedItems, url) != -1) {
@@ -410,19 +488,23 @@ public class CompletedDownloadsFragment extends Fragment
             }
             List<FeedItem> currentDownloads = DBReader.getFeedItemsWithUrl(mediaUrls);
             currentDownloads.addAll(downloadedItems);
-            return currentDownloads;
+            return new Pair<>(currentDownloads, parsingItems);
         })
         .subscribeOn(Schedulers.computation())
         .observeOn(AndroidSchedulers.mainThread())
         .subscribe(
                 result -> {
-                    items = result;
-                    adapter.setDummyViews(0);
+                    allItems = result.first;
+                    adParsingItems = result.second;
                     progressBar.setVisibility(View.GONE);
-                    adapter.updateItems(result);
+                    updateTabs();
+                    updateDisplayedItems();
                 }, error -> {
-                    adapter.setDummyViews(0);
-                    adapter.updateItems(Collections.emptyList());
+                    allItems = Collections.emptyList();
+                    adParsingItems = Collections.emptyList();
+                    progressBar.setVisibility(View.GONE);
+                    updateTabs();
+                    updateDisplayedItems();
                     Log.e(TAG, Log.getStackTraceString(error));
                 });
     }
@@ -452,6 +534,12 @@ public class CompletedDownloadsFragment extends Fragment
 
         @Override
         public void afterBindViewHolder(EpisodeItemViewHolder holder, int pos) {
+            if (showingAdParsingTab) {
+                FeedMedia media = getItem(pos).getMedia();
+                if (media != null && SkipSegmentStorage.getStatus(media).getState() == SkipAnalysisStatus.State.NONE) {
+                    holder.showQueuedForAdParse();
+                }
+            }
             if (!inActionMode()) {
                 if (holder.getFeedItem().isDownloaded()
                         && !UserPreferences.shouldDownloadsButtonActionPlay()) {

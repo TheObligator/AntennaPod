@@ -60,8 +60,10 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -203,6 +205,113 @@ public class SkipAnalysisWorker extends ListenableWorker {
 
     public static int countOutdatedDownloadedMedia() {
         return findOutdatedDownloadedMedia().size();
+    }
+
+    @NonNull
+    public static List<FeedItem> findAdParsingQueueItems() {
+        List<FeedItem> downloaded = DBReader.getEpisodes(
+                0, Integer.MAX_VALUE,
+                new FeedItemFilter(FeedItemFilter.DOWNLOADED, FeedItemFilter.INCLUDE_ALL_FEED_STATES),
+                SortOrder.DATE_NEW_OLD);
+        boolean autoParseEnabled = UserPreferences.isAiSkipEnabled()
+                && StringUtils.isNotBlank(UserPreferences.getAiSkipServerUrl());
+        List<FeedItem> queueItems = autoParseEnabled ? DBReader.getQueue() : null;
+        return findAdParsingQueueItems(downloaded, queueItems,
+                UserPreferences.getAiSkipPendingReparseMediaIds(), autoParseEnabled);
+    }
+
+    @NonNull
+    public static List<FeedItem> findAdParsingQueueItems(@NonNull List<FeedItem> downloadedItems,
+                                                         @Nullable List<FeedItem> queueItems,
+                                                         @NonNull List<Long> pendingReparseIds,
+                                                         boolean autoParseEnabled) {
+        Map<Long, FeedItem> downloadedByMediaId = new HashMap<>();
+        List<FeedItem> validDownloaded = new ArrayList<>();
+        for (FeedItem item : downloadedItems) {
+            if (item == null) {
+                continue;
+            }
+            FeedMedia media = item.getMedia();
+            if (media == null || !media.isDownloaded() || media.getSkipSegmentsFileUrl() == null
+                    || !media.fileExists()) {
+                continue;
+            }
+            if (!downloadedByMediaId.containsKey(media.getId())) {
+                downloadedByMediaId.put(media.getId(), item);
+                validDownloaded.add(item);
+            }
+        }
+
+        List<FeedItem> result = new ArrayList<>();
+        Set<Long> seenIds = new HashSet<>();
+
+        for (FeedItem item : validDownloaded) {
+            FeedMedia media = item.getMedia();
+            SkipAnalysisStatus active = SkipSegmentStorage.getActiveStatus(media.getId());
+            if (active != null && (active.getState() == SkipAnalysisStatus.State.UPLOADING
+                    || active.getState() == SkipAnalysisStatus.State.ANALYZING)
+                    && seenIds.add(media.getId())) {
+                result.add(item);
+            }
+        }
+
+        for (FeedItem item : validDownloaded) {
+            FeedMedia media = item.getMedia();
+            SkipAnalysisStatus active = SkipSegmentStorage.getActiveStatus(media.getId());
+            if (active != null && active.getState() == SkipAnalysisStatus.State.QUEUED
+                    && seenIds.add(media.getId())) {
+                result.add(item);
+            }
+        }
+
+        for (Long mediaId : pendingReparseIds) {
+            if (mediaId == null || mediaId <= 0L) {
+                continue;
+            }
+            FeedItem item = downloadedByMediaId.get(mediaId);
+            if (item == null) {
+                continue;
+            }
+            FeedMedia media = item.getMedia();
+            if (SkipSegmentStorage.isOutdated(media) && seenIds.add(mediaId)) {
+                result.add(item);
+            }
+        }
+
+        if (autoParseEnabled) {
+            collectUnparsedBacklogItems(queueItems, downloadedByMediaId, seenIds, result);
+            collectUnparsedBacklogItems(validDownloaded, downloadedByMediaId, seenIds, result);
+        }
+
+        return result;
+    }
+
+    private static void collectUnparsedBacklogItems(@Nullable List<FeedItem> candidates,
+                                                    @NonNull Map<Long, FeedItem> downloadedByMediaId,
+                                                    @NonNull Set<Long> seenIds,
+                                                    @NonNull List<FeedItem> result) {
+        if (candidates == null) {
+            return;
+        }
+        for (FeedItem item : candidates) {
+            if (item == null || item.isPlayed()) {
+                continue;
+            }
+            FeedMedia media = item.getMedia();
+            if (media == null || !downloadedByMediaId.containsKey(media.getId())) {
+                continue;
+            }
+            if (SkipSegmentStorage.isAnalyzed(media)) {
+                continue;
+            }
+            SkipAnalysisStatus status = SkipSegmentStorage.getStatus(media);
+            if (status.isFailed()) {
+                continue;
+            }
+            if (seenIds.add(media.getId())) {
+                result.add(downloadedByMediaId.get(media.getId()));
+            }
+        }
     }
 
     public static int enqueueReparseAllOutdated(@NonNull Context context) {
@@ -819,8 +928,10 @@ public class SkipAnalysisWorker extends ListenableWorker {
     }
 
     @Nullable
-    private String readExistingTranscript(FeedMedia media) {
-        if (media.getTranscriptFileUrl() == null) {
+    static String readExistingTranscript(FeedMedia media) {
+        FeedItem item = media.getItem();
+        if (item == null || StringUtils.isBlank(item.getTranscriptUrl())
+                || media.getTranscriptFileUrl() == null) {
             return null;
         }
         File transcriptFile = new File(media.getTranscriptFileUrl());

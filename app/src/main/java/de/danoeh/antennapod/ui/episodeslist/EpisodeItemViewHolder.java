@@ -262,6 +262,15 @@ public class EpisodeItemViewHolder extends RecyclerView.ViewHolder {
         }
     }
 
+    public void showQueuedForAdParse() {
+        separatorSkip.setVisibility(View.VISIBLE);
+        progressSkipParsing.setVisibility(View.GONE);
+        ivSkipParsed.setVisibility(View.GONE);
+        txtvSkipCount.setVisibility(View.VISIBLE);
+        txtvSkipCount.setTextColor(defaultSkipTextColor);
+        txtvSkipCount.setText(R.string.ai_skip_status_queued_short);
+    }
+
     public void bindDummy() {
         item = new FeedItem();
         item.setFeed(new Feed("", ""));

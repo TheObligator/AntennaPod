@@ -4,7 +4,15 @@ import time
 import unittest
 
 from config import PARSER_VERSION, Settings
-from llm import SYSTEM_PROMPT, _raise_for_provider_error, extract_json_object, parse_timestamp_value, sanitize_skips
+from llm import (
+    MAX_RSS_TRANSCRIPT_CHARS,
+    SYSTEM_PROMPT,
+    _raise_for_provider_error,
+    build_user_prompt,
+    extract_json_object,
+    parse_timestamp_value,
+    sanitize_skips,
+)
 from transcriber import Segment, fill_transcript_holes, find_transcript_holes, segments_to_prompt_text, segments_to_vtt
 
 
@@ -152,6 +160,18 @@ class SkipServerCoreTests(unittest.TestCase):
     def test_extract_json_object_strips_code_fences(self) -> None:
         parsed = extract_json_object('```json\n{"skips": [{"startMs": 0, "endMs": 10000}]}\n```')
         self.assertEqual(len(parsed["skips"]), 1)
+
+    def test_build_user_prompt_notes_truncated_rss_transcript(self) -> None:
+        segments = [Segment(start_ms=0, end_ms=5000, text="Hello")]
+        full_rss = "a" * 50000
+        full_prompt = build_user_prompt("Show", "Ep", "", 60000, segments, full_rss)
+        self.assertIn(full_rss, full_prompt)
+        self.assertNotIn("truncated", full_prompt)
+
+        long_rss = "b" * (MAX_RSS_TRANSCRIPT_CHARS + 500)
+        trunc_prompt = build_user_prompt("Show", "Ep", "", 60000, segments, long_rss)
+        self.assertIn("do not treat audio after the truncation point as absent", trunc_prompt)
+        self.assertNotIn("b" * (MAX_RSS_TRANSCRIPT_CHARS + 1), trunc_prompt)
 
     def test_raise_for_provider_error_extracts_message(self) -> None:
         class FakeResponse:
